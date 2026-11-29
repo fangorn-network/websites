@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import ApiTab from './ApiTab';
 import { formatEther, formatUnits, parseEther } from 'viem';
 import styles from './Home.module.css';
 import { useAuth } from './authContext';
@@ -966,7 +967,7 @@ function PublishModal({ open, onClose, target, repos, balances, onPublish }) {
 // Buying and publishing are separate tabs: most people do one. The tab is in the URL
 // (#/account/library, #/account/data/<repo>); a bare #/account opens the last one used,
 // else Publishing for a wallet with repos and Buying for one without.
-const TABS = [['library', 'Buying'], ['data', 'Publishing']];
+const TABS = [['library', 'Buying'], ['data', 'Publishing'], ['api', 'Token & plan']];
 const TAB_KEY = 'fangorn-account-tab';
 const savedTab = () => { try { return localStorage.getItem(TAB_KEY); } catch { return null; } };
 
@@ -1051,6 +1052,7 @@ export default function Home({ path = [], net = DEFAULT_NET }) {
           </>
         ))}
         {wallet && tab === 'data' && <PublishingTab wallet={wallet} net={net} path={asked ? path : ['data']} publisher={publisher} onPublish={onPublish} {...money} />}
+        {wallet && tab === 'api' && <ApiTab />}
         {tab === null && <div className={styles.pending} role="status">Loading…</div>}
       </main>
     </div>

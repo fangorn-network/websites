@@ -1,0 +1,107 @@
+// Run: node worker/gateway.test.mjs
+// /api/publish (worker/gateway.js): a Fangorn token publishes through whichever app takes the repo, or the caller's
+// personal app, made on first use; metered against the plan; past it, paid per publish over x402.
+import assert from 'node:assert';
+import { publish, shapeOf, personalName } from './gateway.js';
+import { grants } from './grants.js';
+import { meter, PLANS } from './meter.js';
+import { priced } from './x402.js';
+import { poolOf } from './pool.js';
+import { kv, storage, fakePool, fakeFacilitator, payFor } from './testing.mjs';
+
+const ME = '0xAbC0000000000000000000000000000000000001', NET = 'eip155:84532';
+const store = grants(kv());
+const token = await store.issueGlobal({ address: ME, wallet: 'w1', user: 'u1' });
+const appToken = await store.issue({ address: ME, wallet: 'w1', user: 'u1' }, 'https://x.fangorn.network', ['notes']);
+const meters = new Map(), meterOf = (a) => { if (!meters.has(a)) meters.set(a, meter(storage())); return meters.get(a); };
+const fac = fakeFacilitator(NET);
+const x402 = priced('POST /api/publish', { payTo: '0x000000000000000000000000000000000000dEaD', network: NET, facilitatorClient: fac });
+
+const fp = fakePool({ apps: {
+  'logs-sepolia': { config: { network: 'baseSepolia', follow: ['lb-*'], publishPerDay: 5000 } },
+  'watchroom': { runtime: 'dedicated', url: 'https://watchroom.fangorn.network', config: { network: 'baseSepolia', follow: [`${ME}/watchroom`], publishPerDay: 10 } },
+} });
+const seenDedicated = [];
+const ctx = {
+  grants: store, meter: meterOf, pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }), x402, waitUntil: (p) => p,
+  fetcher: async (url, init) => { seenDedicated.push({ url, auth: init.headers.authorization, grant: await store.of(init.headers.authorization.slice(7)) }); return new Response(JSON.stringify({ txHash: '0xd' }), { status: 200 }); },
+};
+const post = (body, headers = {}) => new Request('https://fangorn.network/api/publish', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+const call = async (body, headers) => { const res = await publish(ctx, token, body, post(body, headers)); return { res, out: await res.clone().json() }; };
+const rec = (id) => ({ id, type: 'note', payload: { text: id } });
+
+// shape
+assert.deepEqual(shapeOf({ repo: 'a', record: rec('1') }).repos, ['a']);
+assert.equal(shapeOf({ commits: [{ repo: 'a', records: [rec('1')] }, { repo: 'b', records: [rec('2')] }] }).commits, 2);
+assert.throws(() => shapeOf({ record: rec('1') }), /name the repo/);
+
+// tokens: none, and an app's grant, are refused
+await assert.rejects(publish(ctx, 'fgn_nope', { repo: 'a', record: rec('1') }, post({})), (e) => e.status === 401);
+await assert.rejects(publish(ctx, appToken, { repo: 'notes', record: rec('1') }, post({})), (e) => e.status === 403);
+
+// 1. a repo no app follows: the personal app is made (no hostname, owned by them), and the publish goes to it
+let { res, out } = await call({ repo: 'notes', record: rec('n1') });
+const personal = personalName(ME);
+assert.equal(res.status, 200, JSON.stringify(out));
+assert.deepEqual(out.via, { app: personal, runtime: 'pool', created: true });
+assert.deepEqual(fp.apps[personal].config.follow, [`${ME.toLowerCase()}/*`]);
+assert.equal(fp.apps[personal].owner, ME.toLowerCase());
+assert.equal(fp.apps[personal].config.publishPerDay, PLANS.free.publishPerDay);
+const sent = fp.published.at(-1);
+assert.equal(sent.app, personal);
+assert.match(sent.auth, /^Bearer fgn_d_/);           // a derived grant, not their token
+assert.equal(await store.of(sent.auth.slice(7)), null); // dropped once the forward is done
+assert.deepEqual(fp.runs, [personal]);                  // indexed now, not on the next alarm
+assert.equal(sent.body.app, undefined);
+
+// again: no second app
+({ out } = await call({ repo: 'notes', record: rec('n2') }));
+assert.equal(out.via.created, undefined);
+
+// 2. an app that follows lb-*: preferred over the personal one? No: personal first when it takes the repo, `app` picks
+({ out } = await call({ repo: 'lb-alerts', record: rec('a1') }));
+assert.equal(out.via.app, personal);
+({ out } = await call({ app: 'logs', repo: 'lb-alerts', record: rec('a2') }));
+assert.equal(out.via.app, 'logs-sepolia');
+await assert.rejects(call({ app: 'logs', repo: 'notes', record: rec('x') }), /doesn't take/);
+
+// 3. a dedicated app: forwarded over HTTPS with a derived grant for exactly that repo
+({ out } = await call({ app: 'watchroom', repo: 'watchroom', record: rec('w1') }));
+assert.deepEqual(out.via, { app: 'watchroom', runtime: 'dedicated' });
+assert.equal(seenDedicated[0].url, 'https://watchroom.fangorn.network/publish');
+assert.deepEqual([seenDedicated[0].grant.kind, seenDedicated[0].grant.repos, seenDedicated[0].grant.perDay], ['derived', ['watchroom'], 1]);
+
+// a failed forward gives the reservation back
+const used = (await meterOf(ME).state()).used.commits;
+fp.apps[personal].config.publishPerDay = 100;
+const failing = { ...ctx, pool: poolOf({ fetcher: fakePool({ apps: fp.apps, publish: () => new Response(JSON.stringify({ error: 'nope' }), { status: 422 }) }).fetcher, token: 'a' }) };
+const bad = await publish(failing, token, { repo: 'notes', record: rec('z') }, post({}));
+assert.equal(bad.status, 422);
+assert.equal((await meterOf(ME).state()).used.commits, used);
+
+// 4. past the plan: 402 with x402 requirements; paid, it goes through and is recorded
+await meterOf(ME).reserve({ commits: PLANS.free.commits - used, bytes: 0 });
+({ res, out } = await call({ repo: 'notes', record: rec('p1') }));
+assert.equal(res.status, 402);
+assert.match(out.error, /plan's publishes for this month are used/);
+assert.equal(out.price, '$0.01');
+const { required, signature } = await payFor(res);
+assert.deepEqual([required.accepts[0].amount, required.accepts[0].network], ['10000', NET]); // $0.01, 6 decimals
+const before = fp.published.length;
+({ res, out } = await call({ repo: 'notes', record: rec('p1') }, { 'payment-signature': signature }));
+assert.equal(res.status, 200, JSON.stringify(out));
+assert.equal(fp.published.length, before + 1);
+assert.deepEqual(out.usage, { plan: 'free', paid: '$0.01' });
+assert.ok(res.headers.get('payment-response'));
+const s = await meterOf(ME).state();
+assert.deepEqual([s.used.paid.commits, s.used.paid.usd], [1, 0.01]);
+assert.equal(s.payments[0].tx, '0xpaid');
+assert.equal(fac.settled.length, 1);
+
+// a paid publish whose forward fails is not settled
+await publish(failing, token, { repo: 'notes', record: rec('q') }, post({}, { 'payment-signature': (await payFor((await call({ repo: 'notes', record: rec('q') })).res)).signature }));
+assert.equal(fac.settled.length, 1);
+
+// without x402 set up: a plain 402 that says how to upgrade
+await assert.rejects(publish({ ...ctx, x402: null }, token, { repo: 'notes', record: rec('r') }, post({})), (e) => e.status === 402 && /upgrade/.test(e.message));
+console.log('gateway ok');

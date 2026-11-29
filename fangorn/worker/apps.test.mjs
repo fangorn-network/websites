@@ -1,87 +1,81 @@
 // Run: node worker/apps.test.mjs
-// Self-serve apps (worker/apps.js) on a fake GitHub: each change is a commit to main's apps/<name>.json, carrying
-// owner and runtime "pool"; only the owner sees, changes or removes an app; names, caps and repos are checked first;
-// publishing isn't self-serve; a stale sha is a 409.
+// /api/apps (worker/apps.js) over a pool that behaves like westmarch's: only the owner sees and changes their apps;
+// the plan caps publishing; prices become x402 paid to the owner's split; raw x402 and u- names are refused.
 import assert from 'node:assert';
-import { apps, opsRepo, route } from './apps.js';
+import { apps, route, routesOf } from './apps.js';
+import { poolOf } from './pool.js';
+import { fakePool } from './testing.mjs';
 
-const A = '0x7699006DAD0cC3d9b898F5362E8f11e8d8C89930', ME = '0xAbC0000000000000000000000000000000000001', YOU = '0x2222222222222222222222222222222222222222';
-const b64 = (s) => Buffer.from(s).toString('base64');
+const A = '0x7699006DAD0cC3d9b898F5362E8f11e8d8C89930', ME = '0xabc0000000000000000000000000000000000001', YOU = '0x2222222222222222222222222222222222222222';
+const SPLIT = '0x5911111111111111111111111111111111111111';
+const fp = fakePool({ apps: { 'taken-sepolia': { owner: YOU, config: { network: 'baseSepolia', follow: [`${A}/x`] } } } });
+const plans = { [ME]: 'free', [YOU]: 'pro' };
+const splitsAsked = [];
+const a = apps({
+  pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }), plan: async (o) => plans[o] ?? 'free',
+  payToFor: async (o) => { splitsAsked.push(o); return { payTo: SPLIT }; }, x402: { network: 'eip155:8453', facilitator: 'https://facilitator.payai.network' },
+  chain: { headOf: async (_n, pub, repo) => repo !== 'nothing' }, perOwner: 2,
+});
 
-/** A fake GitHub contents API over one branch: files { path: text }, commits [message]. */
-function fakeGitHub(files = {}) {
-  const commits = []; let n = 0;
-  const sha = (p) => `${p}@${files[p]?.length}`;
-  const gh = async (method, url, body) => {
-    const [, path] = url.match(/\/contents\/([^?]*)/) ?? [];
-    if (method === 'GET' && path === 'apps') return { status: 200, body: Object.keys(files).filter((p) => p.startsWith('apps/')).map((p) => ({ name: p.split('/')[1], type: p.split('/').length > 2 ? 'dir' : 'file' })) };
-    if (method === 'GET') {
-      if (files[path] != null) return { status: 200, body: { content: b64(files[path]), sha: sha(path) } };
-      if (Object.keys(files).some((p) => p.startsWith(`${path}/`))) return { status: 200, body: [] };
-      return { status: 404 };
-    }
-    if (method === 'PUT' || method === 'DELETE') {
-      if ((files[path] != null ? sha(path) : undefined) !== body.sha) return { status: 409 };
-      if (method === 'PUT') files[path] = Buffer.from(body.content, 'base64').toString(); else delete files[path];
-      commits.push(body.message);
-      return { status: method === 'PUT' ? 201 : 200, body: { commit: { sha: `c${++n}` } } };
-    }
-    throw new Error(`${method} ${url}`);
-  };
-  return { gh, files, commits };
-}
-const onChain = (missing = []) => ({ headOf: async (_net, pub, repo) => !missing.includes(`${pub}/${repo}`) });
-
-const g = fakeGitHub({ 'apps/watchroom.json': '{"network":"baseSepolia","follow":[]}', 'apps/big/index.json': '{}' });
-const a = apps({ ops: opsRepo(g.gh), chain: onChain([`${A}/nothing`]), perOwner: 2 });
-
-// Create.
+// create: the pool name, owned by the caller, at fangorn.network/apps/<name> until it has a hostname
 const made = await a.create(ME, { name: 'kelp', network: 'baseSepolia', follow: `${A}/kelp`, title: 'Kelp surveys' });
-assert.equal(made.url, 'https://kelp-sepolia.fangorn.network');
-assert.equal(made.commit, 'c1');
-assert.deepEqual(JSON.parse(g.files['apps/kelp.json']), { name: 'Kelp surveys', network: 'baseSepolia', follow: [`${A}/kelp`], runtime: 'pool', owner: ME });
-assert.match(g.commits[0], /add kelp \(self-serve, for 0xAbC/);
+assert.deepEqual([made.name, made.url, made.mcp, made.personal], ['kelp-sepolia', 'https://fangorn.network/apps/kelp-sepolia', 'https://fangorn.network/apps/kelp-sepolia/mcp', false]);
+assert.deepEqual(fp.apps['kelp-sepolia'].config, { name: 'Kelp surveys', network: 'baseSepolia', follow: [`${A}/kelp`] });
+assert.equal(fp.apps['kelp-sepolia'].owner, ME);
 
 for (const [input, status, why] of [
-  [{ name: 'kelp' }, 409, /already/], [{ name: 'watchroom' }, 409, /already/], [{ name: 'big' }, 409, /already/],
+  [{ name: 'kelp' }, 409, /already/], [{ name: 'taken' }, 409, /already/],
   [{ name: 'void', follow: `${A}/nothing` }, 400, /no commits/],
-  [{ name: 'pub', publishPerDay: 5 }, 400, /publishing/], [{ name: 'pub', publishView: 'v' }, 400, /publishing/],
-  [{ name: 'Bad' }, 400, /name/],
-]) await assert.rejects(a.create(ME, { network: 'baseSepolia', follow: `${A}/kelp`, ...input }), (e) => e.status === status && why.test(e.message));
+  [{ name: 'u-mine' }, 400, /personal/], [{ name: 'Bad' }, 400, /name/],
+  [{ name: 'pub', publishPerDay: 101 }, 403, /up to 100 on the free plan/],
+  [{ name: 'pub', network: 'base', publishPerDay: 5 }, 403, /real gas/],
+  [{ name: 'pub', publishView: 'v' }, 403, /publishView/],
+  [{ name: 'raw', x402: { payTo: ME, routes: {} } }, 400, /set prices/],
+  [{ name: 'priced', prices: { 'GET /secret': '$1' } }, 400, /can price/], [{ name: 'priced', prices: { 'GET /search': '1 dollar' } }, 400, /price like/],
+]) await assert.rejects(a.create(ME, { network: 'baseSepolia', follow: `${A}/kelp`, ...input }), (e) => e.status === status && why.test(e.message), JSON.stringify(input));
 
-await a.create(ME, { name: 'kelp-two', network: 'base', follow: [`${A}/kelp`] });
-await assert.rejects(a.create(ME, { name: 'kelp-three', network: 'base', follow: [`${A}/kelp`] }), /2 apps already/);
-await assert.rejects(apps({ ops: opsRepo(g.gh), chain: onChain(), selfServe: 2 }).create(YOU, { name: 'yours', network: 'base', follow: [`${A}/kelp`] }), /full/);
+// publishing within the plan, and prices: x402 to the owner's split on Base
+const sold = await a.create(ME, { name: 'sold', network: 'baseSepolia', follow: `${A}/kelp`, publishPerDay: 50, prices: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
+assert.deepEqual(fp.apps['sold-sepolia'].config.x402, { payTo: SPLIT, network: 'eip155:8453', facilitator: 'https://facilitator.payai.network', routes: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
+assert.deepEqual(splitsAsked, [ME]);
+assert.equal(sold.config.publishPerDay, 50);
+await assert.rejects(a.create(ME, { name: 'third', network: 'baseSepolia', follow: `${A}/kelp` }), /2 apps already/);
+// a pro owner may publish on mainnet
+assert.equal((await a.create(YOU, { name: 'main', network: 'base', follow: `${A}/kelp`, publishPerDay: 500 })).name, 'main');
 
-// List: mine only, case-insensitive on the address.
-assert.deepEqual((await a.list(ME.toLowerCase())).map((x) => x.deployed).sort(), ['kelp-sepolia', 'kelp-two']);
-assert.deepEqual(await a.list(YOU), []);
+// list: mine only; someone else's app is a 404 to me
+assert.deepEqual((await a.list(ME)).map((x) => x.name).sort(), ['kelp-sepolia', 'sold-sepolia']);
+await assert.rejects(a.get(ME, 'taken-sepolia'), (e) => e.status === 404);
+await assert.rejects(a.update(ME, 'taken-sepolia', { paused: true }), (e) => e.status === 404);
+await assert.rejects(a.remove(ME, 'taken-sepolia'), (e) => e.status === 404);
 
-// Update: pause, resume, follow and title; a no-op makes no commit; someone else's app is a 404.
-await a.update(ME, 'kelp', { paused: true });
-assert.equal(JSON.parse(g.files['apps/kelp.json']).paused, true);
-assert.match(g.commits.at(-1), /pause kelp/);
-await a.update(ME, 'kelp', { paused: false });
-assert.equal(JSON.parse(g.files['apps/kelp.json']).paused, undefined);
-const before = g.commits.length;
-assert.equal((await a.update(ME, 'kelp', { paused: false })).commit, null);
-assert.equal(g.commits.length, before);
-await a.update(ME, 'kelp', { follow: [`${A}/kelp`, `${A}/kelp-2`], title: '' });
-assert.deepEqual(JSON.parse(g.files['apps/kelp.json']), { network: 'baseSepolia', follow: [`${A}/kelp`, `${A}/kelp-2`], runtime: 'pool', owner: ME });
-await assert.rejects(a.update(ME, 'kelp', { follow: [`${A}/nothing`] }), /no commits/);
-await assert.rejects(a.update(YOU, 'kelp', { paused: true }), (e) => e.status === 404);
-await assert.rejects(a.update(ME, 'watchroom', { paused: true }), (e) => e.status === 404, 'an app with no owner is not self-serve');
+// update: pause, prices kept across an edit, title
+let u = await a.update(ME, 'sold-sepolia', { paused: true });
+assert.equal(u.config.paused, true);
+u = await a.update(ME, 'sold-sepolia', { title: 'Sold out' });
+assert.equal(fp.apps['sold-sepolia'].config.name, 'Sold out');
+assert.deepEqual(fp.apps['sold-sepolia'].config.x402.routes, { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' });
+u = await a.update(ME, 'sold-sepolia', { prices: null });
+assert.equal(fp.apps['sold-sepolia'].config.x402, undefined);
 
-// A stale write is a 409.
-const stale = opsRepo(g.gh);
-await assert.rejects(stale.put('kelp', {}, 'x', 'apps/kelp.json@1'), (e) => e.status === 409);
+// the CLI's PUT: create-or-update by pool name; the network must match the name
+await route(a, 'PUT', '/api/apps/kelp-sepolia', ME, { network: 'baseSepolia', follow: [`${A}/kelp`, `${A}/kelp2`] });
+assert.deepEqual(fp.apps['kelp-sepolia'].config.follow, [`${A}/kelp`, `${A}/kelp2`]);
+await assert.rejects(route(a, 'PUT', '/api/apps/kelp-sepolia', ME, { network: 'base', follow: [`${A}/kelp`] }), /on baseSepolia/);
+await assert.rejects(route(a, 'PUT', '/api/apps/u-abc-sepolia', ME, { network: 'baseSepolia', follow: [`${A}/kelp`] }), /personal/);
 
-// Remove.
-await assert.rejects(a.remove(YOU, 'kelp'), (e) => e.status === 404);
-assert.equal((await a.remove(ME, 'kelp')).name, 'kelp');
-assert.equal(g.files['apps/kelp.json'], undefined);
+// actions, and remove
+assert.equal((await route(a, 'POST', '/api/apps/kelp-sepolia/run', ME)).name, 'kelp-sepolia');
+assert.deepEqual(fp.runs, ['kelp-sepolia']);
+assert.deepEqual(await route(a, 'DELETE', '/api/apps/kelp-sepolia', ME), { removed: 'kelp-sepolia' });
+assert.deepEqual((await route(a, 'GET', '/api/apps', ME)).apps.map((x) => x.name), ['sold-sepolia']);
+await assert.rejects(route(a, 'GET', '/api/nope', ME), (e) => e.status === 404);
 
-// Routes.
-assert.deepEqual((await route(a, 'GET', '/api/apps', ME, {})).apps.map((x) => x.name), ['kelp-two']);
-await assert.rejects(route(a, 'PUT', '/api/apps/kelp-two', ME, {}), (e) => e.status === 404);
+// a personal app: listed, pause and resume only
+fp.apps['u-abc0000000-sepolia'] = { owner: ME, config: { network: 'baseSepolia', follow: [`${ME}/*`], publishPerDay: 100 } };
+assert.equal((await a.list(ME)).find((x) => x.personal).name, 'u-abc0000000-sepolia');
+await a.update(ME, 'u-abc0000000-sepolia', { paused: true });
+await assert.rejects(a.update(ME, 'u-abc0000000-sepolia', { follow: [`${A}/x`] }), /personal app/);
+
+assert.equal(routesOf({}), null);
 console.log('apps ok');

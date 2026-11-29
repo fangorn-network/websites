@@ -1,149 +1,155 @@
-// /api/apps: self-serve apps in the pool (../../pricing_3.md). Each app is still a file in the ops repo,
-// apps/<name>.json, and every change is a commit to its main branch, made here as the signed-in person asked. The
-// ops repo's deploy workflow runs on that push and syncs the app into westmarch-pool, at
-// https://<deployed name>.fangorn.network, in about two minutes. Git stays the record: who asked, what changed, when.
+// /api/apps: a person's apps in the pool. The pool (westmarch's worker/pool.js) is the source of truth; this is the
+// same control-plane API (westmarch's src/control.js, `westmarch apps --api https://fangorn.network/api`) with
+// fangorn.network's policy on top: plans, how much gas an app may spend, and prices with Fangorn's share split on chain.
 //
-//   GET    /api/apps                       → { apps: [{ name, deployed, url, config }] }: the caller's apps
-//   POST   /api/apps     { name, network, follow, title?, instructions? }  → { name, deployed, url, commit }
-//   PATCH  /api/apps/<name>  { paused?, follow?, title?, instructions? }  → { name, deployed, url, commit }
-//   DELETE /api/apps/<name>                → { name, commit }
+//   GET    /api/apps                              → { apps: [{ name, deployed, url, mcp, personal, config, … }] }
+//   POST   /api/apps        { name, network, follow, title?, instructions?, publishPerDay?, publishView?, prices? }
+//   PUT    /api/apps/<name> { network, follow, name?, instructions?, publishPerDay?, publishView?, prices? }   (CLI)
+//   PATCH  /api/apps/<name> { paused?, follow?, title?, instructions?, publishPerDay?, prices? }
+//   GET    /api/apps/<name>
+//   DELETE /api/apps/<name>
+//   POST   /api/apps/<name>/pause | resume | run
+// <name> in a path is the app's name in the pool: <name>-sepolia on Base Sepolia, <name> on Base.
 //
-// Self-serve is the simple shape: free, read-only (no publishing, so no gas), named publisher/repo follows, in the
-// pool. The file carries `owner` (the caller's wallet) and `runtime: "pool"`; ops strips both before the pool sees the
-// config. Only the owner can change or remove an app from here; anything else goes through a PR to the ops repo.
-// ponytail: an app's files can also be written by hand; a hand edit that drops `owner` takes it out of self-serve.
+// Policy:
+//   - Publishing (relayed gas): up to the plan's publishPerDay (free 100, pro 1,000). On Base mainnet, and publishView
+//     anywhere, only on a paid plan: that's real gas.
+//   - prices: { "GET /search": "$0.001", "POST /mcp/*": "$0.01", … } (westmarch's x402 routes). Buyers pay USDC on
+//     X402_NETWORK to the owner's 0xSplits split (worker/splits.js): the owner's share and Fangorn's fee, on chain.
+//     A raw `x402` is refused: payTo is ours to set.
+//   - Names starting `u-` are personal apps (worker/gateway.js), made by /api/publish, not here.
 
-import { appOf, deployedName, NETWORKS, OPS_REPO } from '../src/deploy.js';
+import { appOf, deployedName } from '../src/deploy.js';
+import { PLANS } from './meter.js';
 
-export const PER_OWNER = 3; // apps per wallet
-export const SELF_SERVE = 50; // self-serve apps across the fleet
+export const PER_OWNER = 3; // named apps per person, besides their personal one
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const b64 = (s) => { let out = ''; for (const b of new TextEncoder().encode(s)) out += String.fromCharCode(b); return btoa(out); };
-const unb64 = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, '')), (c) => c.charCodeAt(0)));
-const same = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
-const urlOf = (name, network) => `https://${deployedName(name, network)}.fangorn.network`;
+const PRICE = /^\$(\d{1,4})(\.\d{1,6})?$/;
+const PRICED = /^(GET \/(search|view\.json|api\.json)|POST \/mcp(\/([a-z0-9_-]+|\*))?)$/;
 
-/** The ops repo's apps/ through `gh` (worker/deploy.js's github()): read, list, write and delete app files on `base`. */
-export function opsRepo(gh, repo = OPS_REPO, base = 'main') {
-  const path = (name) => `/repos/${repo}/contents/apps/${name}.json`;
-  return {
-    /** apps/<name>.json → { config, sha }, or null. A folder app (apps/<name>/) is { folder: true }. */
-    async get(name) {
-      const r = await gh('GET', `${path(name)}?ref=${base}`);
-      if (r.status === 200) return { config: JSON.parse(unb64(r.body.content)), sha: r.body.sha };
-      if (r.status !== 404) throw fail(502, `GitHub answered ${r.status} reading apps/${name}.json`);
-      const d = await gh('GET', `/repos/${repo}/contents/apps/${name}?ref=${base}`);
-      if (d.status === 200) return { folder: true };
-      if (d.status !== 404) throw fail(502, `GitHub answered ${d.status} reading apps/${name}`);
-      return null;
-    },
-    /** Every apps/<name>.json: [{ name, config }]. Folder apps are never self-serve, so they're left out. */
-    async list() {
-      const r = await gh('GET', `/repos/${repo}/contents/apps?ref=${base}`);
-      if (r.status !== 200) throw fail(502, `GitHub answered ${r.status} listing apps/`);
-      const files = r.body.filter((f) => f.type === 'file' && f.name.endsWith('.json'));
-      const out = [];
-      for (let i = 0; i < files.length; i += 10) {
-        out.push(...await Promise.all(files.slice(i, i + 10).map(async (f) => {
-          const name = f.name.slice(0, -5), got = await this.get(name);
-          return got?.config ? { name, config: got.config } : null;
-        })));
-      }
-      return out.filter(Boolean);
-    },
-    /** Writes apps/<name>.json (sha: the version it replaces, or none for a new file) → the commit's sha. */
-    async put(name, config, message, sha) {
-      const r = await gh('PUT', path(name), { message, branch: base, content: b64(`${JSON.stringify(config, null, 4)}\n`), ...(sha && { sha }) });
-      if (r.status === 409 || r.status === 422) throw fail(409, `apps/${name}.json changed while we were writing it: try again`);
-      if (r.status !== 200 && r.status !== 201) throw fail(502, `GitHub answered ${r.status} writing apps/${name}.json`);
-      return r.body.commit.sha;
-    },
-    async remove(name, message, sha) {
-      const r = await gh('DELETE', path(name), { message, branch: base, sha });
-      if (r.status === 409 || r.status === 422) throw fail(409, `apps/${name}.json changed while we were removing it: try again`);
-      if (r.status !== 200) throw fail(502, `GitHub answered ${r.status} removing apps/${name}.json`);
-      return r.body.commit.sha;
-    },
-  };
+/** prices → x402 routes (payTo filled in later), or throws. */
+export function routesOf(prices) {
+  if (prices == null) return null;
+  if (typeof prices !== 'object' || Array.isArray(prices)) throw fail(400, 'prices: { "GET /search": "$0.001", "POST /mcp/*": "$0.01" }');
+  const routes = {};
+  for (const [k, v] of Object.entries(prices)) {
+    if (!PRICED.test(k)) throw fail(400, `prices: "${k}" isn't a route you can price: GET /search, GET /view.json, POST /mcp, POST /mcp/<tool>, POST /mcp/*`);
+    if (!PRICE.test(String(v)) || Number(String(v).slice(1)) <= 0) throw fail(400, `prices: "${k}" needs a price like "$0.01"`);
+    routes[k] = String(v);
+  }
+  return Object.keys(routes).length ? routes : null;
 }
 
-/** What a self-serve config may hold, from the request: appOf's checks, minus publishing (no gas in the free tier). */
-function configOf(input) {
-  if (Number(input.publishPerDay) || String(input.publishView ?? '').trim()) throw fail(400, 'publishing (publishPerDay, publishView) isn\'t self-serve yet: open a PR to the ops repo');
-  const { name, config } = appOf(input);
-  return { name, config };
+/** The short name and network an app's pool name stands for, given its network. */
+function shortOf(name, network) {
+  const short = network === 'baseSepolia' ? name.replace(/-sepolia$/, '') : name;
+  if (deployedName(short, network) !== name) throw fail(400, `"${name}" on ${network} is named ${deployedName(short, network)}`);
+  return short;
 }
-
-const view = (name, config) => ({ name, deployed: deployedName(name, config.network), url: urlOf(name, config.network), config });
 
 /**
- * Self-serve apps. `ctx`: { ops (opsRepo), chain (worker/deploy.js's chain()), perOwner?, selfServe? }.
- * Every method takes the caller's wallet address, already checked.
+ * ctx: { pool (worker/pool.js), plan (address → 'free' | 'pro'), payToFor (address → { payTo }) (worker/splits.js),
+ * x402: { network, facilitator }, chain? ({ headOf }: follows must have commits), perOwner? }
  */
 export function apps(ctx) {
-  const { ops, perOwner = PER_OWNER, selfServe = SELF_SERVE } = ctx;
-  const mine = async (owner, name) => {
-    const got = await ops.get(name);
-    if (!got || got.folder || !same(got.config.owner, owner)) throw fail(404, `you have no app called "${name}"`);
-    return got;
+  const { pool, perOwner = PER_OWNER } = ctx;
+  const view = (s) => {
+    const name = s.name, url = s.hostname ? `https://${s.hostname}` : `https://fangorn.network/apps/${name}`;
+    return { ...s, deployed: name, url, mcp: `${url}/mcp`, personal: name.startsWith('u-'), config: { ...(s.config ?? {}), paused: s.paused } };
   };
-  const checkRepos = async (config) => {
-    for (const f of config.follow) {
+
+  /** A config from the request, checked against the plan; prices become x402 with the owner's split. */
+  async function configOf(owner, short, input, { name, network } = {}) {
+    if (input.x402 !== undefined) throw fail(400, 'set prices, not x402: Fangorn sets where payments go (your split)');
+    const { config } = appOf({ ...input, name: short, network: network ?? input.network, title: input.title ?? input.name });
+    const plan = await ctx.plan(owner), limits = PLANS[plan];
+    if ((config.publishPerDay ?? 0) > limits.publishPerDay) throw fail(403, `publishPerDay: up to ${limits.publishPerDay} on the ${plan} plan`);
+    if (plan === 'free' && config.network === 'base' && config.publishPerDay) throw fail(403, 'publishing on Base mainnet spends real gas: upgrade to publish there');
+    if (plan === 'free' && config.publishView) throw fail(403, 'publishView spends gas on every new root: upgrade for it');
+    if (ctx.chain) for (const f of config.follow) {
       const [publisher, repo] = f.split('/');
-      if (!await ctx.chain.headOf(config.network, publisher, repo)) throw fail(400, `${f} has no commits on ${NETWORKS[config.network]} yet: publish to it first`);
+      if (!await ctx.chain.headOf(config.network, publisher, repo)) throw fail(400, `${f} has no commits yet: publish to it first`);
     }
+    const routes = routesOf(input.prices);
+    if (routes) {
+      const { payTo } = await ctx.payToFor(owner);
+      config.x402 = { payTo, network: ctx.x402.network, ...(ctx.x402.facilitator && { facilitator: ctx.x402.facilitator }), routes };
+    }
+    return { config, name: name ?? deployedName(short, config.network) };
+  }
+
+  const mine = async (owner, name) => {
+    const s = await pool.get(name, owner);
+    if (!s) throw fail(404, `you have no app called "${name}"`);
+    return s;
   };
+  const named = async (owner, isNew) => {
+    if (!isNew) return;
+    const all = (await pool.list(owner)).filter((a) => !a.name.startsWith('u-') && a.runtime !== 'dedicated');
+    if (all.length >= perOwner) throw fail(409, `you have ${perOwner} apps already, the most for now: remove one first`);
+  };
+
   return {
-    async list(owner) {
-      return (await ops.list()).filter((a) => same(a.config.owner, owner)).map((a) => view(a.name, a.config));
-    },
+    async list(owner) { return (await pool.list(owner)).filter((a) => a.runtime !== 'dedicated').map(view); },
+    async get(owner, name) { return view(await mine(owner, name)); },
 
     async create(owner, input) {
-      const { name, config } = configOf(input);
-      if (await ops.get(name)) throw fail(409, `there's already an app called "${name}": pick another name`);
-      const all = (await ops.list()).filter((a) => a.config.owner);
-      if (all.filter((a) => same(a.config.owner, owner)).length >= perOwner) throw fail(409, `you have ${perOwner} apps already, the most for now: remove one first`);
-      if (all.length >= selfServe) throw fail(503, 'self-serve is full right now: try again later, or get in touch');
-      await checkRepos(config);
-      const file = { ...config, runtime: 'pool', owner };
-      const commit = await ops.put(name, file, `apps: add ${name} (self-serve, for ${owner})`);
-      return { ...view(name, file), commit };
+      const short = String(input.name ?? '').trim();
+      if (short.startsWith('u-')) throw fail(400, 'names starting with u- are personal apps');
+      const { config, name } = await configOf(owner, short, input);
+      if (await pool.get(name)) throw fail(409, `there's already an app called "${name}": pick another name`);
+      await named(owner, true);
+      return view(await pool.put(name, config, owner));
+    },
+
+    /** The CLI's create-or-update: the whole config, named as the pool names it. */
+    async put(owner, name, input) {
+      if (name.startsWith('u-')) throw fail(400, 'names starting with u- are personal apps: /api/publish makes and runs yours');
+      const network = input.network ?? (name.endsWith('-sepolia') ? 'baseSepolia' : 'base');
+      const had = await pool.get(name, owner);
+      if (!had && await pool.get(name)) throw fail(409, `there's already an app called "${name}": pick another name`);
+      if (had && had.config.network !== network) throw fail(400, `${name} is on ${had.config.network}`);
+      const { config } = await configOf(owner, shortOf(name, network), { ...input, network }, { name, network });
+      await named(owner, !had);
+      return view(await pool.put(name, config, owner));
     },
 
     async update(owner, name, input) {
-      const { config: was, sha } = await mine(owner, name);
-      const next = { ...was };
-      if ('follow' in input || 'title' in input || 'instructions' in input) {
-        const { config } = configOf({
-          name, network: was.network,
-          follow: input.follow ?? was.follow, title: 'title' in input ? input.title : was.name,
-          instructions: 'instructions' in input ? input.instructions : was.instructions,
-        });
-        for (const k of ['name', 'follow', 'instructions']) delete next[k];
-        Object.assign(next, config);
-        if ('follow' in input) await checkRepos(next);
+      const had = await mine(owner, name), was = had.config;
+      let s = had;
+      const keys = ['follow', 'title', 'instructions', 'publishPerDay', 'publishView', 'prices'].filter((k) => k in input);
+      if (keys.length) {
+        const merged = {
+          network: was.network, follow: was.follow, title: was.name, instructions: was.instructions, publishPerDay: was.publishPerDay, publishView: was.publishView,
+          prices: was.x402 ? Object.fromEntries(Object.entries(was.x402.routes).map(([k, v]) => [k, typeof v === 'object' ? v.price : v])) : undefined,
+          ...input,
+        };
+        if ('title' in input) merged.title = input.title;
+        const { config } = await configOf(owner, shortOf(name, was.network), merged, { name, network: was.network });
+        if (name.startsWith('u-')) throw fail(400, 'a personal app follows all your repos: pause or resume it, nothing else');
+        s = await pool.put(name, config, owner);
       }
-      if ('paused' in input) { if (input.paused) next.paused = true; else delete next.paused; }
-      if (JSON.stringify(next) === JSON.stringify(was)) return { ...view(name, was), commit: null };
-      const what = 'paused' in input && Object.keys(input).length === 1 ? (input.paused ? 'pause' : 'resume') : 'update';
-      const commit = await ops.put(name, next, `apps: ${what} ${name} (self-serve, for ${owner})`, sha);
-      return { ...view(name, next), commit };
+      if ('paused' in input && Boolean(input.paused) !== s.paused) s = await pool.action(name, input.paused ? 'pause' : 'resume', owner);
+      return view(s);
     },
 
-    async remove(owner, name) {
-      const { sha } = await mine(owner, name);
-      return { name, commit: await ops.remove(name, `apps: remove ${name} (self-serve, for ${owner})`, sha) };
-    },
+    async remove(owner, name) { await mine(owner, name); return pool.remove(name, owner); },
+    async action(owner, name, action) { await mine(owner, name); return view(await pool.action(name, action, owner)); },
   };
 }
 
-/** Routes /api/apps[/<name>] for `owner` → the response body. */
+/** Routes /api/apps[/<name>[/<action>]] for `owner` → the response body. */
 export async function route(a, method, path, owner, body) {
-  const name = path.match(/^\/api\/apps\/([a-z0-9-]+)$/)?.[1];
-  if (path === '/api/apps' && method === 'GET') return { apps: await a.list(owner) };
-  if (path === '/api/apps' && method === 'POST') return a.create(owner, body);
-  if (name && method === 'PATCH') return a.update(owner, name, body);
-  if (name && method === 'DELETE') return a.remove(owner, name);
-  throw fail(404, 'not found');
+  const m = path.match(/^\/api\/apps(?:\/([a-z0-9-]+))?(?:\/(pause|resume|run))?$/);
+  if (!m) throw fail(404, 'not found');
+  const [, name, action] = m;
+  if (!name && method === 'GET') return { apps: await a.list(owner) };
+  if (!name && method === 'POST') return a.create(owner, body);
+  if (name && action && method === 'POST') return a.action(owner, name, action);
+  if (name && !action && method === 'GET') return a.get(owner, name);
+  if (name && !action && method === 'PUT') return a.put(owner, name, body);
+  if (name && !action && method === 'PATCH') return a.update(owner, name, body);
+  if (name && !action && method === 'DELETE') return a.remove(owner, name);
+  throw fail(405, `${method} ${path}`);
 }

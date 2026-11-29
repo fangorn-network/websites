@@ -7,13 +7,15 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node src/fangorn.test.mjs && node worker/grants.test.mjs && node worker/deploy.test.mjs && node worker/apps.test.mjs"
+    "test": "node src/fangorn.test.mjs && node worker/grants.test.mjs && node worker/deploy.test.mjs && node worker/apps.test.mjs && node worker/meter.test.mjs && node worker/gateway.test.mjs && node worker/mcp.test.mjs && node worker/splits.test.mjs"
   },
   "dependencies": {
     "@fangorn-network/sdk": "^0.2.4",
     "@privy-io/node": "^0.39.0",
     "@privy-io/react-auth": "^3.33.1",
     "@semaphore-protocol/core": "^4.14.5",
+    "@x402/core": "^2.32.0",
+    "@x402/evm": "^2.32.0",
     "buffer": "^6.0.3",
     "multiformats": "^14.0.0",
     "react": "^19.2.4",

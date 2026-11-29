@@ -1,102 +1,213 @@
 // fangorn.network's Worker: the site (dist/, as before); the registry of every repo, for people at /api/repos and
-// for agents at /mcp; and /api, where apps get people's updates signed.
+// for agents at /mcp; and /api, where people and agents publish, and apps get people's updates signed.
 //
-// The registry is a Fangorn app like any other: a westmarch repos index over every repo (follow ["*"]), deployed from
-// the ops repo's apps.json at registry-sepolia.fangorn.network. These two paths pass through to it, so their URLs stay put.
+// The registry is a Fangorn app like any other: a westmarch repos index over every repo (follow ["*"]) at
+// registry-sepolia.fangorn.network. /api/repos passes through to it; /mcp does too, with three tools of this Worker's
+// own added (publish, whoami, usage), so one MCP server finds, reads and publishes.
 //
 //   GET    /api/repos?q=&publisher=&k=   → { stitch, repos }: repos by meaning, or newest first without q  (its /repos)
-//   POST   /mcp                          the registry as MCP tools: find, repo, read                        (its /mcp)
+//   POST   /mcp                          the registry's tools (find, repo, read, …) + publish, whoami, usage
 //
-//   POST   /api/grants  { app, repos, perDay? }  Authorization: <Privy access token>  → { token, address }   (from this site)
-//   DELETE /api/grants  { app }          Authorization: <Privy access token>  → {}                    (from this site)
-//   GET    /api/grant                    Authorization: Bearer <grant token>  → { address, app, repos, perDay } (from an app)
-//   POST   /api/sign    { message }      Authorization: Bearer <grant token>  → { signature }          (from an app)
-//                       { messages }                                          → { signatures }         (up to 50, all or none)
+// A person's Fangorn token (fgn_g_…, worker/grants.js) works on every endpoint below that takes one:
+//   POST   /api/tokens                   Authorization: <Privy access token>  → { token, address }: a new Fangorn token
+//   DELETE /api/tokens                   Authorization: <Privy access token>  → {}
+//   GET    /api/me                       Fangorn token or Privy  → { address, plan, paidThrough, usage, limits, apps }
+//   POST   /api/publish (also /publish)  Fangorn token  → into the caller's repos, wherever they're hosted (worker/gateway.js)
+//   POST   /api/plan  { months }         Fangorn token or Privy  [PAYMENT-SIGNATURE]  → the pro plan, paid over x402
+//   /api/apps …                          Fangorn token or Privy: their apps in the pool (worker/apps.js)
+//   /apps/<name>/…                       a pooled app's own routes (/mcp, /search, /api.json…), for apps without a hostname
 //
-// /api/sign takes an Update's message (publisher, repo, epoch, parent, diff, root, car; epoch as a decimal string),
-// checks it against the grant (worker/grants.js), and signs it as the person's embedded wallet through Privy,
-// with Fangorn's authorization key. The app relays it (updateBySig) itself or through Barliman.
+// Per-app grants, as before (an app asks a person once, at #/connect):
+//   POST   /api/grants  { app, repos, perDay? }  Authorization: <Privy access token>  → { token, address }
+//   DELETE /api/grants  { app }          Authorization: <Privy access token>  → {}
+//   GET    /api/grant                    Authorization: Bearer <grant token>  → { address, app, repos, perDay }
+//   POST   /api/sign    { message } | { messages }   Authorization: Bearer <grant token>  → { signature(s) }
 //
-//   POST   /api/deploy  { name, network, follow, months?, … }  Authorization: <Privy access token>  [X-PAYMENT: <x402>]
-//                       → { url, number, name, deployed }: a pull request to the ops repo adding apps/<name>.json
-//                       (worker/deploy.js). A paid request without a payment → 402 with the x402 requirements.
-//   GET|POST /api/apps, PATCH|DELETE /api/apps/<name>  Authorization: <Privy access token>
-//                       self-serve apps in the pool: each a commit to the ops repo's main (worker/apps.js)
+// /api/sign takes an Update's message, checks it against the grant (worker/grants.js), and signs it as the person's
+// embedded wallet through Privy, with Fangorn's authorization key. A Fangorn token signs nothing itself: /api/publish
+// derives a grant for one app and one call, and that app asks /api/sign with it.
 //
-// Bindings: ASSETS, GRANTS (KV), PRIVY_APP_ID (var), and the secrets PRIVY_APP_SECRET and PRIVY_PRIVATE_KEY
-// (the private half of the key quorum the site adds as a signer: VITE_FANGORN_SIGNER_ID), and GITHUB_TOKEN (contents and
-// pull requests: write, on the ops repo) for /api/deploy, with DEPLOYS (KV: free slots and pending requests), and the vars
-// PAY_TO (where USDC goes), and optionally FREE_SLOTS, PAYMENT_NETWORK (base) and FACILITATOR_URL.
+//   POST   /api/deploy  …  a dedicated deployment request (worker/deploy.js): a PR to the ops repo, paid over x402 v1
+//
+// Bindings: ASSETS; KV GRANTS and DEPLOYS; Durable Object METER (class Meter: each account's usage and plan); service
+// POOL (westmarch-pool). Vars: PRIVY_APP_ID, PAY_TO (Fangorn's treasury: plan and pay-as-you-go payments, and Fangorn's
+// side of each split), X402_NETWORK (default eip155:8453, Base), X402_FACILITATOR (default PayAI), FEE_BPS (1000),
+// BASE_RPC_URL?. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY, POOL_ADMIN_TOKEN (the pool's ADMIN_TOKEN), SPLITS_KEY
+// (makes owners' splits on Base; a few cents of gas each), GITHUB_TOKEN (for /api/deploy).
 
+import { DurableObject } from 'cloudflare:workers';
 import { PrivyClient } from '@privy-io/node';
 import { BaseSepoliaConfig } from '@fangorn-network/sdk';
 import { grants, appOf, reposOf, perDayOf, updateFor, MAX_BATCH, PER_DAY as PER_DAY_DEFAULT } from './grants.js';
 import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy.js';
-import { apps, opsRepo, route as appsRoute } from './apps.js';
+import { apps, route as appsRoute } from './apps.js';
+import { publish, receiptOf, personalName, personalConfig } from './gateway.js';
+import { meter, PLANS, MAX_MONTHS, usd } from './meter.js';
+import { poolOf } from './pool.js';
+import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
+import { splits, FEE_BPS } from './splits.js';
+import { mcp } from './mcp.js';
 
 const REGISTRY = 'https://registry-sepolia.fangorn.network';
 
-const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type, authorization, mcp-protocol-version, x-payment', 'access-control-allow-methods': 'GET, POST, PATCH, DELETE' };
+const CORS = {
+  'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE',
+  'access-control-allow-headers': `content-type, authorization, mcp-protocol-version, ${PAYMENT_HEADERS.request}`,
+  'access-control-expose-headers': PAYMENT_HEADERS.expose,
+};
 const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...CORS } });
+const withCors = (res) => { const out = new Response(res.body, res); for (const [k, v] of Object.entries(CORS)) out.headers.set(k, v); return out; };
 const bearer = (req) => req.headers.get('authorization')?.match(/^Bearer\s+(\S+)/i)?.[1];
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+/** Each account's usage and plan (worker/meter.js), one per address. */
+export class Meter extends DurableObject {
+  constructor(ctx, env) { super(ctx, env); this.m = meter(ctx.storage); }
+  state() { return this.m.state(); }
+  reserve(n) { return this.m.reserve(n); }
+  release(n) { return this.m.release(n); }
+  landed() { return this.m.landed(); }
+  paid(p) { return this.m.paid(p); }
+  subscribe(p) { return this.m.subscribe(p); }
+}
 
 function privyOf(env) {
-  if (!env.PRIVY_APP_ID || !env.PRIVY_APP_SECRET || !env.PRIVY_PRIVATE_KEY) throw Object.assign(new Error('signing is not set up'), { status: 503 });
+  if (!env.PRIVY_APP_ID || !env.PRIVY_APP_SECRET || !env.PRIVY_PRIVATE_KEY) throw fail(503, 'signing is not set up');
   return { client: new PrivyClient({ appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET }), key: env.PRIVY_PRIVATE_KEY.replace(/^wallet-auth:/, '') };
 }
 
 /** A Privy access token → the person's embedded Ethereum wallet: { address, wallet, user }. */
 async function walletOf(privy, accessToken) {
-  const { user_id } = await privy.client.utils().auth().verifyAccessToken(accessToken ?? '').catch(() => {
-    throw Object.assign(new Error('sign in again'), { status: 401 });
-  });
+  const { user_id } = await privy.client.utils().auth().verifyAccessToken(accessToken ?? '').catch(() => { throw fail(401, 'sign in again'); });
   const u = await privy.client.users()._get(user_id);
   const w = u.linked_accounts.find((a) => a.type === 'wallet' && a.connector_type === 'embedded' && a.chain_type === 'ethereum' && a.id);
-  if (!w) throw Object.assign(new Error('this account has no Fangorn wallet: sign in with email'), { status: 403 });
+  if (!w) throw fail(403, 'this account has no Fangorn wallet: sign in with email');
   return { address: w.address, wallet: w.id, user: user_id };
 }
 
 /** A Privy access token → the person's Ethereum address: their Fangorn wallet, or else any wallet they linked. */
 async function addressOf(privy, accessToken) {
-  const { user_id } = await privy.client.utils().auth().verifyAccessToken(accessToken ?? '').catch(() => {
-    throw Object.assign(new Error('sign in again'), { status: 401 });
-  });
+  const { user_id } = await privy.client.utils().auth().verifyAccessToken(accessToken ?? '').catch(() => { throw fail(401, 'sign in again'); });
   const wallets = (await privy.client.users()._get(user_id)).linked_accounts.filter((a) => a.type === 'wallet' && a.chain_type === 'ethereum');
   const w = wallets.find((a) => a.connector_type === 'embedded') ?? wallets[0];
-  if (!w) throw Object.assign(new Error('this account has no wallet: sign in with email'), { status: 403 });
+  if (!w) throw fail(403, 'this account has no wallet: sign in with email');
   return w.address;
 }
 
-async function api(req, env, path) {
-  const store = grants(env.GRANTS), body = ['POST', 'PATCH', 'DELETE'].includes(req.method) ? await req.json().catch(() => ({})) : {};
+/** Who's asking: a Fangorn token (fgn_g_…) or a Privy access token → their address. */
+async function callerOf(req, env) {
+  const t = bearer(req);
+  if (!t) throw fail(401, 'Authorization: Bearer <your Fangorn token>');
+  if (t.startsWith('fgn_')) {
+    const g = await grants(env.GRANTS).of(t);
+    if (!g || g.kind !== 'global') throw fail(401, 'not a Fangorn token: make one at fangorn.network/#/account');
+    return g.address;
+  }
+  return addressOf(privyOf(env), t);
+}
+
+const meterOf = (env) => (address) => env.METER.get(env.METER.idFromName(address.toLowerCase()));
+const poolFrom = (env) => {
+  if (!env.POOL || !env.POOL_ADMIN_TOKEN) throw fail(503, 'the pool is not connected yet');
+  return poolOf({ fetcher: (u, i) => env.POOL.fetch(u, i), token: env.POOL_ADMIN_TOKEN });
+};
+const x402Of = (env) => ({ network: env.X402_NETWORK || NETWORK, facilitator: env.X402_FACILITATOR || FACILITATOR_MAINNET });
+
+// Paywalls, one per isolate per route and settings (each asks its facilitator what it supports, once).
+const walls = new Map();
+function wallFor(env, route, description) {
+  const { network, facilitator: fac } = x402Of(env), key = [route, env.PAY_TO, network, fac].join('|');
+  if (!walls.has(key)) walls.set(key, priced(route, { payTo: env.PAY_TO, network, facilitator: fac, description }));
+  return walls.get(key);
+}
+
+/** Gateway context for /api/publish and MCP publish. */
+const gatewayOf = (env, ctx, path = '/api/publish') => ({
+  grants: grants(env.GRANTS), meter: meterOf(env), pool: poolFrom(env), fetcher: fetch,
+  x402: wallFor(env, `POST ${path}`, 'one publish past your plan'), waitUntil: (p) => ctx?.waitUntil?.(p),
+});
+
+const appsOf = (env) => {
+  const pay = x402Of(env);
+  let made;
+  return apps({
+    pool: poolFrom(env),
+    plan: async (address) => (await meterOf(env)(address).state()).plan,
+    payToFor: (owner) => {
+      if (!env.PAY_TO) throw fail(503, 'selling is not set up yet (PAY_TO)');
+      made ??= splits({ key: env.SPLITS_KEY, treasury: env.PAY_TO, feeBps: env.FEE_BPS != null ? Number(env.FEE_BPS) : FEE_BPS, network: pay.network, rpcUrl: env.BASE_RPC_URL || undefined });
+      return made.payToFor(owner);
+    },
+    x402: pay, chain: chain(),
+  });
+};
+
+/** /api/me: who, their plan and usage, and their apps. */
+async function me(env, address) {
+  const s = await meterOf(env)(address).state();
+  const list = env.POOL ? await appsOf(env).list(address).catch(() => []) : [];
+  return { address, plan: s.plan, paidThrough: s.paidThrough, month: s.month, usage: s.used, limits: s.limits, payments: s.payments.slice(0, 10), apps: list, personal: personalName(address) };
+}
+
+/** POST /api/plan { months }: the pro plan, paid up front over x402. Recorded only once the payment settled. */
+async function plan(req, env, address, body) {
+  const months = Number(body.months ?? 1);
+  if (!Number.isInteger(months) || months < 1 || months > MAX_MONTHS) throw fail(400, `months: 1 to ${MAX_MONTHS}`);
+  if (!env.PAY_TO) throw fail(503, 'payments are not set up yet');
+  const due = PLANS.pro.usdMonth * months, wall = wallFor(env, 'POST /api/plan', 'Fangorn pro plan');
+  const res = await wall.charge(req, usd(due), async () => json({ plan: 'pro', months, due }), { body });
+  if (!res.ok) return withCors(res);
+  const receipt = receiptOf(res);
+  const account = await meterOf(env)(address).subscribe({ months, usd: due, tx: receipt?.transaction ?? null, network: receipt?.network ?? null });
+  // Their personal app, if they have one, gets the plan's daily publishes.
+  if (env.POOL) {
+    const pool = poolFrom(env), name = personalName(address);
+    if (await pool.get(name, address.toLowerCase()).catch(() => null)) await pool.put(name, personalConfig(address, 'pro'), address.toLowerCase(), { hostname: false }).catch(() => {});
+  }
+  const out = json({ ...account, months, paid: usd(due), transaction: receipt?.transaction ?? null });
+  for (const [k, v] of res.headers) if (/^(x-)?payment-response$/i.test(k)) out.headers.set(k, v);
+  return out;
+}
+
+async function api(req, env, ctx, path) {
+  const store = grants(env.GRANTS);
+  const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await req.clone().json().catch(() => ({})) : {};
+  if (path === '/api/tokens') {
+    const who = await walletOf(privyOf(env), bearer(req));
+    if (req.method === 'POST') return json({ token: await store.issueGlobal(who), address: who.address });
+    if (req.method === 'DELETE') { await store.revokeGlobal(who.user); return json({}); }
+  }
+  if (path === '/api/me' && req.method === 'GET') return json(await me(env, await callerOf(req, env)));
+  if (path === '/api/publish' && req.method === 'POST') {
+    try { return withCors(await publish(gatewayOf(env, ctx), bearer(req), body, req)); }
+    catch (e) { if (e.status === 402) return json({ error: e.message, ...e.body }, 402); throw e; }
+  }
+  if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env), body);
+  if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env), req.method, path, await callerOf(req, env), body));
   if (path === '/api/grants') {
-    const privy = privyOf(env), who = await walletOf(privy, bearer(req));
+    const who = await walletOf(privyOf(env), bearer(req));
     if (req.method === 'POST') return json({ token: await store.issue(who, appOf(body.app), reposOf(body.repos), perDayOf(body.perDay)), address: who.address });
     if (req.method === 'DELETE') { await store.revoke(who.user, appOf(body.app)); return json({}); }
   }
   if (path === '/api/deploy' && req.method === 'POST') {
     if (!env.GITHUB_TOKEN || !env.DEPLOYS) return json({ error: 'deploying from the site is not set up yet' }, 503);
     const owner = await addressOf(privyOf(env), bearer(req));
-    const ctx = {
+    const dctx = {
       gh: github(env.GITHUB_TOKEN), repo: env.OPS_REPO || undefined, chain: chain(), kv: ledger(env.DEPLOYS),
       pay: facilitator(env.FACILITATOR_URL || undefined), payTo: env.PAY_TO, payNetwork: env.PAYMENT_NETWORK || 'base',
       slots: Number(env.FREE_SLOTS) || FREE_SLOTS, resource: new URL(req.url).href,
     };
-    try { return json(await deploy(ctx, owner, body, req.headers.get('x-payment'))); }
+    try { return json(await deploy(dctx, owner, body, req.headers.get('x-payment'))); }
     catch (e) { if (e.status === 402) return json(e.body, 402); throw e; }
-  }
-  if (path === '/api/apps' || path.startsWith('/api/apps/')) {
-    if (!env.GITHUB_TOKEN) return json({ error: 'self-serve apps are not set up yet' }, 503);
-    const owner = await addressOf(privyOf(env), bearer(req));
-    const a = apps({ ops: opsRepo(github(env.GITHUB_TOKEN), env.OPS_REPO || undefined), chain: chain() });
-    return json(await appsRoute(a, req.method, path, owner, body));
   }
   if (path === '/api/grant' && req.method === 'GET') {
     const g = await store.of(bearer(req));
-    return g ? json({ address: g.address, app: g.app, repos: g.repos, perDay: g.perDay ?? PER_DAY_DEFAULT }) : json({ error: 'no such grant: connect again' }, 401);
+    if (!g) return json({ error: 'no such grant: connect again' }, 401);
+    // A Fangorn token says whose it is, and covers no repo: an app handed one can't publish with it.
+    if (g.kind === 'global') return json({ address: g.address, kind: 'global', app: null, repos: [], perDay: 0 });
+    return json({ address: g.address, app: g.app, repos: g.repos, perDay: g.perDay ?? PER_DAY_DEFAULT });
   }
-  // { message } → { signature }, or { messages: [...] } → { signatures: [...] } (up to MAX_BATCH, all or none): an app
-  // moving several repos in one transaction asks once.
+  // { message } → { signature }, or { messages: [...] } → { signatures: [...] } (up to MAX_BATCH, all or none).
   if (path === '/api/sign' && req.method === 'POST') {
     const token = bearer(req), g = await store.of(token);
     if (!g) return json({ error: 'no such grant: connect again' }, 401);
@@ -125,12 +236,26 @@ async function registry(req, path) {
 }
 
 export default {
-  async fetch(req, env) {
-    const path = new URL(req.url).pathname;
-    if (req.method === 'OPTIONS' && (path === '/mcp' || path.startsWith('/api/'))) return new Response(null, { headers: CORS });
-    if (path === '/mcp' || (path === '/api/repos' && req.method === 'GET')) return registry(req, path);
-    if (!path.startsWith('/api/')) return env.ASSETS.fetch(req);
-    try { return await api(req, env, path); }
-    catch (e) { return json({ error: e?.message ?? String(e) }, e?.status ?? 400); }
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url), path = url.pathname === '/publish' ? '/api/publish' : url.pathname;
+    if (req.method === 'OPTIONS' && (path === '/mcp' || path.startsWith('/api/') || path.startsWith('/apps/'))) return new Response(null, { headers: CORS });
+    try {
+      if (path === '/api/repos' && req.method === 'GET') return registry(req, path);
+      if (path === '/mcp') {
+        return await mcp(req, {
+          registry: (r) => registry(r, '/mcp'),
+          publish: async (token, body, r) => publish(gatewayOf(env, ctx, '/mcp'), token, body, r),
+          me: async (token) => me(env, await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env)),
+          json,
+        });
+      }
+      // A pooled app's routes under this site, for apps without a hostname of their own.
+      if (/^\/apps\/[a-z0-9-]+(\/|$)/.test(path)) {
+        if (!env.POOL) return json({ error: 'the pool is not connected yet' }, 503);
+        return withCors(await env.POOL.fetch(req));
+      }
+      if (!path.startsWith('/api/')) return env.ASSETS.fetch(req);
+      return await api(req, env, ctx, path);
+    } catch (e) { return json({ error: e?.message ?? String(e), ...(e?.body && typeof e.body === 'object' ? e.body : {}) }, e?.status ?? 400); }
   },
 };
