@@ -1,9 +1,9 @@
 # fangorn.network: the site (dist/) and its Worker (worker/: /api, /mcp) ship as one Worker, deployed by ops
 # (fangorn-network/ops, infra/), which owns every environment's deploys.
 #
-# A merge to main deploys this commit's site to staging (staging.fangorn.network): this starts ops' "Deploy
-# environment" workflow with env=staging, only=portal, websites=<sha>, and waits for it, so this run fails when the
-# staging deploy or its verify does. Production isn't deployed from here: ops promotes the commit staging verified
+# A merge to main (or a push to feat/global-publish, while it's under test) deploys this commit's site to staging
+# (staging.fangorn.network): this starts ops' "Deploy environment" workflow with env=staging, only=portal,
+# websites=<sha>, and waits for it, so this run fails when the staging deploy or its verify does. Production isn't deployed from here: ops promotes the commit staging verified
 # (ops infra/README.md, "Promoting").
 #
 # Needs the OPS_DISPATCH_TOKEN secret: a fine-grained token on fangorn-network/ops with Actions read and write.
@@ -12,7 +12,8 @@ name: Deploy site to staging
 
 on:
   push:
-    branches: [main]
+    # feat/global-publish while it's tested on staging; drop it once merged.
+    branches: [main, feat/global-publish]
     paths: [fangorn/**, pnpm-lock.yaml, .github/workflows/deploy-site.yml]
   workflow_dispatch:
     inputs:
