@@ -32,7 +32,9 @@
 // Bindings: ASSETS; KV GRANTS and DEPLOYS; Durable Object METER (class Meter: each account's usage and plan); service
 // POOL (westmarch-pool). Vars: PRIVY_APP_ID, PAY_TO (Fangorn's treasury: plan and pay-as-you-go payments, and Fangorn's
 // side of each split), X402_NETWORK (default eip155:8453, Base), X402_FACILITATOR (default PayAI), FEE_BPS (1000),
-// BASE_RPC_URL?. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY, POOL_ADMIN_TOKEN (the pool's ADMIN_TOKEN), SPLITS_KEY
+// BASE_RPC_URL?, REGISTRY_URL?, DEPLOYMENT? (JSON: another deployment of Base Sepolia, e.g. a local sandbox chain).
+// Sandbox only (never production, only on localhost): SANDBOX_KEYS (JSON { name: private key }) signs in place of Privy,
+// and POST /api/dev/token { who } issues those names' Fangorn tokens. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY, POOL_ADMIN_TOKEN (the pool's ADMIN_TOKEN), SPLITS_KEY
 // (makes owners' splits on Base; a few cents of gas each), GITHUB_TOKEN (for /api/deploy).
 
 import { DurableObject } from 'cloudflare:workers';
@@ -47,6 +49,7 @@ import { poolOf } from './pool.js';
 import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
 import { splits, FEE_BPS } from './splits.js';
 import { mcp } from './mcp.js';
+import { privateKeyToAccount } from 'viem/accounts';
 
 const REGISTRY = 'https://registry-sepolia.fangorn.network'; // REGISTRY_URL overrides (an environment's own registry)
 
@@ -104,6 +107,20 @@ async function callerOf(req, env) {
     return g.address;
   }
   return addressOf(privyOf(env), t);
+}
+
+/** The network /api/sign signs for: Base Sepolia, or another deployment of it (DEPLOYMENT, JSON, e.g. a local sandbox chain). */
+const signingNetwork = (env) => (env.DEPLOYMENT ? { ...BaseSepoliaConfig, ...JSON.parse(env.DEPLOYMENT) } : BaseSepoliaConfig);
+
+/**
+ * Sandbox signing, in place of Privy: SANDBOX_KEYS (JSON { name: private key }) signs for those addresses. Only when
+ * the environment isn't production and the request came to localhost, so a key set by mistake on a deployed Worker
+ * does nothing. → { name: account } or null.
+ */
+function sandboxOf(env, req) {
+  if (!env.SANDBOX_KEYS || env.ENVIRONMENT === 'production') return null;
+  if (!['localhost', '127.0.0.1'].includes(new URL(req.url).hostname)) return null;
+  return Object.fromEntries(Object.entries(JSON.parse(env.SANDBOX_KEYS)).map(([who, key]) => [who, privateKeyToAccount(key)]));
 }
 
 const meterOf = (env) => (address) => env.METER.get(env.METER.idFromName(address.toLowerCase()));
@@ -172,6 +189,13 @@ async function plan(req, env, address, body) {
 async function api(req, env, ctx, path) {
   const store = grants(env.GRANTS);
   const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await req.clone().json().catch(() => ({})) : {};
+  // Sandbox only: a Fangorn token for one of SANDBOX_KEYS' names, without Privy.
+  if (path === '/api/dev/token' && req.method === 'POST') {
+    const keys = sandboxOf(env, req), account = keys?.[body.who];
+    if (!keys) return json({ error: 'not found' }, 404);
+    if (!account) return json({ error: `who: one of ${Object.keys(keys).join(', ')}` }, 400);
+    return json({ token: await store.issueGlobal({ address: account.address, wallet: `sandbox:${body.who}`, user: `sandbox:${body.who}` }), address: account.address });
+  }
   if (path === '/api/tokens') {
     const who = await walletOf(privyOf(env), bearer(req));
     if (req.method === 'POST') return json({ token: await store.issueGlobal(who), address: who.address });
@@ -213,7 +237,14 @@ async function api(req, env, ctx, path) {
     if (!g) return json({ error: 'no such grant: connect again' }, 401);
     const many = Array.isArray(body.messages), messages = many ? body.messages : [body.message];
     if (!messages.length || messages.length > MAX_BATCH) return json({ error: `messages: 1 to ${MAX_BATCH}` }, 400);
-    const typed = messages.map((m) => updateFor(g, m, BaseSepoliaConfig)); // throws on anything the grant doesn't cover
+    const typed = messages.map((m) => updateFor(g, m, signingNetwork(env))); // throws on anything the grant doesn't cover
+    if (String(g.wallet).startsWith('sandbox:')) {
+      const account = sandboxOf(env, req)?.[g.wallet.slice(8)];
+      if (!account) return json({ error: 'sandbox signing is off here' }, 403);
+      await store.spend(token, g, typed.length);
+      const signatures = await Promise.all(typed.map((t) => account.signTypedData({ domain: t.domain, types: t.types, primaryType: t.primaryType, message: t.message })));
+      return json(many ? { signatures } : { signature: signatures[0] });
+    }
     const privy = privyOf(env);
     await store.spend(token, g, typed.length);
     const sign = async (t) => (await privy.client.wallets().ethereum().signTypedData(g.wallet, {
@@ -239,6 +270,8 @@ async function health(env) {
   const { network, facilitator: fac } = x402Of(env);
   return {
     ok: true, service: 'fangorn-website', commit: env.BUILD_COMMIT ?? null, env: env.ENVIRONMENT ?? null,
+    signer: env.PRIVY_APP_SECRET && env.PRIVY_PRIVATE_KEY ? 'privy' : env.SANDBOX_KEYS && env.ENVIRONMENT !== 'production' ? 'sandbox' : null,
+    ...(env.DEPLOYMENT && { deployment: JSON.parse(env.DEPLOYMENT).rpcUrl ?? 'custom' }),
     registry: env.REGISTRY_URL || REGISTRY, pool,
     x402: { network, facilitator: fac, payTo: env.PAY_TO ?? null },
     configured: {
