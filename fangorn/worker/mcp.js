@@ -31,7 +31,7 @@ export const TOOLS = [
   { name: 'usage', description: "This month's publishes and storage against the person's plan, and their recent payments.", inputSchema: { type: 'object', properties: {} } },
 ];
 const OURS = new Set(TOOLS.map((t) => t.name));
-const NEEDS_TOKEN = 'This needs your Fangorn token: make one at https://fangorn.network/#/account, and add this server with the header Authorization: Bearer <token>.';
+const needsToken = (site = 'https://fangorn.network') => `This needs your Fangorn token: make one at ${site}/#/account, and add this server with the header Authorization: Bearer <token>.`;
 const INSTRUCTIONS = ' To publish, use `publish` (needs the person\'s Fangorn token as this server\'s bearer); `whoami` and `usage` show their account.';
 
 const text = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] });
@@ -45,7 +45,7 @@ function requiredOf(res) {
   try { return JSON.parse(atob(h)); } catch { return null; }
 }
 
-/** ctx: { registry(req) → Response, publish(token, body, req) → Response, me(token) → object, json(v, status) → Response } */
+/** ctx: { registry(req) → Response, publish(token, body, req) → Response, me(token) → object, json(v, status) → Response, site? } */
 export async function mcp(req, ctx) {
   if (req.method !== 'POST') return ctx.registry(req);
   const msg = await req.clone().json().catch(() => null);
@@ -62,7 +62,7 @@ export async function mcp(req, ctx) {
   if (msg.method !== 'tools/call' || !OURS.has(msg.params?.name)) return ctx.registry(req);
 
   const token = bearer(req), args = msg.params.arguments ?? {};
-  if (!token) return reply(error(NEEDS_TOKEN));
+  if (!token) return reply(error(needsToken(ctx.site)));
   try {
     if (msg.params.name === 'whoami') {
       const m = await ctx.me(token);

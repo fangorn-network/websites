@@ -73,12 +73,13 @@ async function personalApp({ pool }, address, plan) {
 
 /**
  * ctx: { grants (worker/grants.js store), meter (address → the account's Meter stub), pool (worker/pool.js), fetcher
- * (for dedicated apps), x402 (worker/x402.js priced(), or null), waitUntil? }.
+ * (for dedicated apps), x402 (worker/x402.js priced(), or null), waitUntil?, site? (this site's origin) }.
  * `req`: the incoming request (its payment header, for x402). → Response
  */
 export async function publish(ctx, token, body, req) {
   const g = await ctx.grants.of(token);
-  if (!g) throw fail(401, 'Authorization: Bearer <your Fangorn token>: make one at fangorn.network/#/account');
+  const site = ctx.site ?? 'https://fangorn.network';
+  if (!g) throw fail(401, `Authorization: Bearer <your Fangorn token>: make one at ${site}/#/account`);
   if ((g.kind ?? 'app') !== 'global') throw fail(403, "that's an app's grant: publish at that app's own /publish, or use your Fangorn token here");
   const address = g.address, shape = shapeOf(body), meter = ctx.meter(address);
   const plan = (await meter.state()).plan;
@@ -106,7 +107,7 @@ export async function publish(ctx, token, body, req) {
   }
 
   // Past the plan: this publish, paid on its own.
-  const upgrade = 'https://fangorn.network/#/account';
+  const upgrade = `${site}/#/account`;
   if (!ctx.x402) throw fail(402, `your ${held.plan} plan's publishes for this month are used, and paying per publish isn't set up yet: upgrade at ${upgrade}`, { body: { upgrade } });
   const price = usd(held.due);
   const res = await ctx.x402.charge(req, price, forward, { body });

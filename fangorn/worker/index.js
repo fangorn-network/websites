@@ -48,7 +48,7 @@ import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js
 import { splits, FEE_BPS } from './splits.js';
 import { mcp } from './mcp.js';
 
-const REGISTRY = 'https://registry-sepolia.fangorn.network';
+const REGISTRY = 'https://registry-sepolia.fangorn.network'; // REGISTRY_URL overrides (an environment's own registry)
 
 const CORS = {
   'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE',
@@ -122,12 +122,12 @@ function wallFor(env, route, description) {
 }
 
 /** Gateway context for /api/publish and MCP publish. */
-const gatewayOf = (env, ctx, path = '/api/publish') => ({
-  grants: grants(env.GRANTS), meter: meterOf(env), pool: poolFrom(env), fetcher: fetch,
+const gatewayOf = (env, ctx, path = '/api/publish', site) => ({
+  grants: grants(env.GRANTS), meter: meterOf(env), pool: poolFrom(env), fetcher: fetch, site,
   x402: wallFor(env, `POST ${path}`, 'one publish past your plan'), waitUntil: (p) => ctx?.waitUntil?.(p),
 });
 
-const appsOf = (env) => {
+const appsOf = (env, site) => {
   const pay = x402Of(env);
   let made;
   return apps({
@@ -138,14 +138,14 @@ const appsOf = (env) => {
       made ??= splits({ key: env.SPLITS_KEY, treasury: env.PAY_TO, feeBps: env.FEE_BPS != null ? Number(env.FEE_BPS) : FEE_BPS, network: pay.network, rpcUrl: env.BASE_RPC_URL || undefined });
       return made.payToFor(owner);
     },
-    x402: pay, chain: chain(),
+    x402: pay, chain: chain(), site,
   });
 };
 
 /** /api/me: who, their plan and usage, and their apps. */
-async function me(env, address) {
+async function me(env, address, site) {
   const s = await meterOf(env)(address).state();
-  const list = env.POOL ? await appsOf(env).list(address).catch(() => []) : [];
+  const list = env.POOL ? await appsOf(env, site).list(address).catch(() => []) : [];
   return { address, plan: s.plan, paidThrough: s.paidThrough, month: s.month, usage: s.used, limits: s.limits, payments: s.payments.slice(0, 10), apps: list, personal: personalName(address) };
 }
 
@@ -177,13 +177,13 @@ async function api(req, env, ctx, path) {
     if (req.method === 'POST') return json({ token: await store.issueGlobal(who), address: who.address });
     if (req.method === 'DELETE') { await store.revokeGlobal(who.user); return json({}); }
   }
-  if (path === '/api/me' && req.method === 'GET') return json(await me(env, await callerOf(req, env)));
+  if (path === '/api/me' && req.method === 'GET') return json(await me(env, await callerOf(req, env), new URL(req.url).origin));
   if (path === '/api/publish' && req.method === 'POST') {
-    try { return withCors(await publish(gatewayOf(env, ctx), bearer(req), body, req)); }
+    try { return withCors(await publish(gatewayOf(env, ctx, '/api/publish', new URL(req.url).origin), bearer(req), body, req)); }
     catch (e) { if (e.status === 402) return json({ error: e.message, ...e.body }, 402); throw e; }
   }
   if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env), body);
-  if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env), req.method, path, await callerOf(req, env), body));
+  if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin), req.method, path, await callerOf(req, env), body));
   if (path === '/api/grants') {
     const who = await walletOf(privyOf(env), bearer(req));
     if (req.method === 'POST') return json({ token: await store.issue(who, appOf(body.app), reposOf(body.repos), perDayOf(body.perDay)), address: who.address });
@@ -227,9 +227,30 @@ async function api(req, env, ctx, path) {
   return json({ error: 'not found' }, 404);
 }
 
+/**
+ * GET /api/health: what's deployed and whether it's wired, for an environment's verify step. Says whether each secret
+ * is set, never its value.
+ */
+async function health(env) {
+  let pool = null;
+  if (env.POOL) {
+    try { pool = await (await env.POOL.fetch('https://pool/_pool/health')).json(); } catch (e) { pool = { ok: false, error: String(e?.message ?? e) }; }
+  }
+  const { network, facilitator: fac } = x402Of(env);
+  return {
+    ok: true, service: 'fangorn-website', commit: env.BUILD_COMMIT ?? null, env: env.ENVIRONMENT ?? null,
+    registry: env.REGISTRY_URL || REGISTRY, pool,
+    x402: { network, facilitator: fac, payTo: env.PAY_TO ?? null },
+    configured: {
+      privy: Boolean(env.PRIVY_APP_ID && env.PRIVY_APP_SECRET && env.PRIVY_PRIVATE_KEY), pool: Boolean(env.POOL && env.POOL_ADMIN_TOKEN),
+      meter: Boolean(env.METER), grants: Boolean(env.GRANTS), splits: Boolean(env.SPLITS_KEY), payTo: Boolean(env.PAY_TO),
+    },
+  };
+}
+
 /** /mcp and /api/repos: the registry's own /mcp and /repos, as they answer. */
-async function registry(req, path) {
-  const u = new URL(req.url), to = new URL(path === '/mcp' ? '/mcp' : '/repos', REGISTRY);
+async function registry(req, path, env) {
+  const u = new URL(req.url), to = new URL(path === '/mcp' ? '/mcp' : '/repos', env?.REGISTRY_URL || REGISTRY);
   to.search = u.search;
   const res = await fetch(new Request(to, req));
   return new Response(res.body, { status: res.status, headers: { ...Object.fromEntries(res.headers), ...CORS } });
@@ -240,12 +261,14 @@ export default {
     const url = new URL(req.url), path = url.pathname === '/publish' ? '/api/publish' : url.pathname;
     if (req.method === 'OPTIONS' && (path === '/mcp' || path.startsWith('/api/') || path.startsWith('/apps/'))) return new Response(null, { headers: CORS });
     try {
-      if (path === '/api/repos' && req.method === 'GET') return registry(req, path);
+      if (path === '/api/repos' && req.method === 'GET') return registry(req, path, env);
+      if (path === '/api/health' && req.method === 'GET') return json(await health(env));
       if (path === '/mcp') {
         return await mcp(req, {
-          registry: (r) => registry(r, '/mcp'),
-          publish: async (token, body, r) => publish(gatewayOf(env, ctx, '/mcp'), token, body, r),
-          me: async (token) => me(env, await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env)),
+          registry: (r) => registry(r, '/mcp', env),
+          publish: async (token, body, r) => publish(gatewayOf(env, ctx, '/mcp', url.origin), token, body, r),
+          site: url.origin,
+          me: async (token) => me(env, await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env), url.origin),
           json,
         });
       }

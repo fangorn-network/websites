@@ -50,12 +50,12 @@ function shortOf(name, network) {
 
 /**
  * ctx: { pool (worker/pool.js), plan (address → 'free' | 'pro'), payToFor (address → { payTo }) (worker/splits.js),
- * x402: { network, facilitator }, chain? ({ headOf }: follows must have commits), perOwner? }
+ * x402: { network, facilitator }, chain? ({ headOf }: follows must have commits), perOwner?, site? (this site's origin) }
  */
 export function apps(ctx) {
   const { pool, perOwner = PER_OWNER } = ctx;
   const view = (s) => {
-    const name = s.name, url = s.hostname ? `https://${s.hostname}` : `https://fangorn.network/apps/${name}`;
+    const name = s.name, url = s.hostname ? `https://${s.hostname}` : `${ctx.site ?? 'https://fangorn.network'}/apps/${name}`;
     return { ...s, deployed: name, url, mcp: `${url}/mcp`, personal: name.startsWith('u-'), config: { ...(s.config ?? {}), paused: s.paused } };
   };
 
