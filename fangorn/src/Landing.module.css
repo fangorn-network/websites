@@ -504,6 +504,7 @@
 }
 
 .door .terminal { width: 100%; max-width: none; margin: 0; }
+.door .disclose { width: 100%; }
 .doorTitle { font-family: var(--display); font-size: 28px; font-weight: 800; letter-spacing: -0.03em; }
 .doorBody { font-size: 17px; color: var(--sub); }
 .doorNext { font-size: 16px; color: var(--sub); line-height: 1.6; }
