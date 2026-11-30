@@ -8,7 +8,8 @@ agent cards, and hand the same wallet to the CLI. Configuration is `VITE_`-prefi
 `.env.local` — see `.env.local.example` for every variable and what reads it.
 
 > Vite inlines `VITE_*` at **build** time, so changing one needs a rebuild and
-> redeploy, not just a restart. Production env lives with the host, not in this repo.
+> redeploy, not just a restart. Deployed values are GitHub environment variables in ops, per environment
+> (staging, production), which deploys the site (see the repo README).
 
 ### Checks
 
