@@ -23,6 +23,8 @@ import { appOf, deployedName } from '../src/deploy.js';
 import { PLANS } from './meter.js';
 
 export const PER_OWNER = 3; // named apps per person, besides their personal one
+// Named apps by plan: free is the personal app only; Pro adds up to PER_OWNER. ctx.appsPerPlan overrides (FREE_APPS).
+export const APPS_PER_PLAN = { free: 0, pro: PER_OWNER };
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const PRICE = /^\$(\d{1,4})(\.\d{1,6})?$/;
@@ -50,10 +52,11 @@ function shortOf(name, network) {
 
 /**
  * ctx: { pool (worker/pool.js), plan (address → 'free' | 'pro'), payToFor (address → { payTo }) (worker/splits.js),
- * x402: { network, facilitator }, chain? ({ headOf }: follows must have commits), perOwner?, site? (this site's origin) }
+ * x402: { network, facilitator }, chain? ({ headOf }: follows must have commits), perOwner? (every plan), appsPerPlan?, site? (this site's origin) }
  */
 export function apps(ctx) {
-  const { pool, perOwner = PER_OWNER } = ctx;
+  const { pool } = ctx;
+  const perPlan = { ...APPS_PER_PLAN, ...(ctx.perOwner != null && { free: ctx.perOwner, pro: ctx.perOwner }), ...ctx.appsPerPlan };
   const view = (s) => {
     const name = s.name, url = s.hostname ? `https://${s.hostname}` : `${ctx.site ?? 'https://fangorn.network'}/apps/${name}`;
     return { ...s, deployed: name, url, mcp: `${url}/mcp`, personal: name.startsWith('u-'), config: { ...(s.config ?? {}), paused: s.paused } };
@@ -86,8 +89,10 @@ export function apps(ctx) {
   };
   const named = async (owner, isNew) => {
     if (!isNew) return;
+    const plan = await ctx.plan(owner), most = perPlan[plan] ?? 0;
+    if (!most) throw Object.assign(fail(403, `more apps are on the Pro plan: upgrade to make one`), { body: { upgrade: true } });
     const all = (await pool.list(owner)).filter((a) => !a.name.startsWith('u-') && a.runtime !== 'dedicated');
-    if (all.length >= perOwner) throw fail(409, `you have ${perOwner} apps already, the most for now: remove one first`);
+    if (all.length >= most) throw fail(409, `you have ${most} apps already, the most for now: remove one first`);
   };
 
   return {

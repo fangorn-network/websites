@@ -62,22 +62,30 @@ async function routeFor({ pool }, address, repos, wanted) {
   return both.find((r) => r.name === personal) ?? both.find((r) => r.runtime === 'pool') ?? both[0] ?? null;
 }
 
-/** The caller's personal app, made if it isn't there. Paused counts as there: unpause it from the account page. */
-async function personalApp({ pool }, address, plan) {
+/** The caller's personal app, made if it isn't there: { name, created, paused }. The account page calls this at sign-in. */
+export async function ensurePersonal({ pool }, address, plan = 'free') {
   const name = personalName(address), owner = address.toLowerCase();
   const had = await pool.get(name, owner);
-  if (had?.paused) throw fail(409, `your personal app ${name} is paused: resume it to publish`);
   if (!had) await pool.put(name, personalConfig(address, plan), owner, { hostname: false });
-  return { name, runtime: 'pool', created: !had };
+  return { name, created: !had, paused: Boolean(had?.paused) };
+}
+
+/** The personal app as a publish route. Paused counts as there: unpause it from the account page. */
+async function personalApp(ctx, address, plan) {
+  const { name, created, paused } = await ensurePersonal(ctx, address, plan);
+  if (paused) throw fail(409, `your personal app ${name} is paused: resume it to publish`);
+  return { name, runtime: 'pool', created };
 }
 
 /**
  * ctx: { grants (worker/grants.js store), meter (address → the account's Meter stub), pool (worker/pool.js), fetcher
  * (for dedicated apps), x402 (worker/x402.js priced(), or null), waitUntil?, site? (this site's origin) }.
+ * `token`: a Fangorn token, or { kind: 'global', address, wallet, user } for a signed-in session.
  * `req`: the incoming request (its payment header, for x402). → Response
  */
 export async function publish(ctx, token, body, req) {
-  const g = await ctx.grants.of(token);
+  // `token` is a bearer, or a global grant the caller already resolved (the account page's signed-in session).
+  const g = typeof token === 'object' && token ? token : await ctx.grants.of(token);
   const site = ctx.site ?? 'https://fangorn.network';
   if (!g) throw fail(401, `Authorization: Bearer <your Fangorn token>: make one at ${site}/#/account`);
   if ((g.kind ?? 'app') !== 'global') throw fail(403, "that's an app's grant: publish at that app's own /publish, or use your Fangorn token here");

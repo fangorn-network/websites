@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import './index.css';
 import Nav from './Nav';
 import Landing from './Landing';
@@ -9,8 +9,7 @@ import Explore from './Explore';
 import RepoPage from './RepoPage';
 import Deploy from './Deploy';
 import { parseRepoHash } from './account';
-import { useAuth, ACCOUNT_ENABLED } from './authContext';
-import { NETWORKS, setNet, useNet } from './fangorn';
+import { useAuth } from './authContext';
 
 // ponytail: hash routes, a handful of pages. No router dep, no host fallback config.
 function useHash() {
@@ -20,59 +19,57 @@ function useHash() {
     addEventListener('hashchange', on);
     return () => removeEventListener('hashchange', on);
   }, []);
-  // After the page for the new hash renders: a section anchor (#start, #contact)
-  // scrolls to its section, from any page; a route starts at the top.
-  useEffect(() => {
-    const section = /^#[\w-]+$/.test(hash) && document.getElementById(hash.slice(1));
-    if (section) section.scrollIntoView({ behavior: 'smooth' });
-    else window.scrollTo(0, 0);
-  }, [hash]);
   return hash;
 }
 
 function Account({ path }) {
-  const { ready, authenticated, user, login } = useAuth();
-  const net = useNet();
+  const { ready, configured, authenticated, user, login } = useAuth();
 
   // Avoid flashing the login prompt before Privy resolves an existing session.
-  if (!ready) return <div className="appSplash" aria-busy="true">Loading…</div>;
+  if (!ready) return <main className="appSplash" role="status">Loading your account…</main>;
   if (!authenticated) {
     return (
-      <div className="appSplash">
-        <button className="appSplashBtn" onClick={login} type="button">Log in to continue</button>
-      </div>
+      <main className="appSplash">
+        <section className="signIn">
+          <h1>Your app</h1>
+          <p>Sign in with email. You get an app that holds your data and that your agent can search. Free to start.</p>
+          {configured
+            ? <button className="appSplashBtn" onClick={login} type="button">Sign in</button>
+            : <p>Sign-in is unavailable on this build.</p>}
+          <a href="#/explore">Browse public data</a>
+        </section>
+      </main>
     );
   }
-  // Key Home by wallet and network so switching either fully remounts it — the publisher
-  // state is per-wallet and per-network and must not carry over (nor show one network's list
-  // while the other's loads).
-  return <Home key={`${user?.wallet?.address}:${net}`} path={path} net={net} />;
+  // Keyed by wallet so switching accounts fully remounts it. The account is testnet only, whatever the site shows.
+  return <Home key={user?.wallet?.address} path={path} />;
 }
 
 export default function App() {
   const hash = useHash();
-  const net = useNet();
-  // A link that names a network switches the site to it, so a shared link shows what it points
-  // at: a repo's page (old links without one are testnet's), or one of your repos in the account.
-  useEffect(() => {
-    const named = hash.startsWith('#/data/') ? parseRepoHash(hash).net : hash.match(/^#\/account\/data\/([^/]+)\/./)?.[1];
-    if (named) setNet(named); // ignores anything that isn't a network
-  }, [hash]);
+  const [route, queryString] = hash.split(/\?(.*)/s);
+  const isExplore = route === '#/explore' || route === '#/explorer';
+  const isAccount = route === '#/account' || route.startsWith('#/account/');
+  const isRepo = route.startsWith('#/data/');
+  useLayoutEffect(() => {
+    const section = /^#[\w-]+$/.test(route) && document.getElementById(route.slice(1));
+    if (section) section.scrollIntoView();
+    else window.scrollTo(0, 0);
+  }, [route]);
   const page =
-    hash === '#/account' || hash.startsWith('#/account/') ? <Account path={hash.split('/').slice(2)} /> :
-    hash === '#/explore' || hash === '#/explorer' ? <Explore /> :
+    isAccount ? <Account path={route.split('/').slice(2)} /> :
+    isExplore ? <Explore query={new URLSearchParams(queryString).get('q')?.trim() ?? ''} /> :
     // #/connect?app=…&repos=…: any app asking to publish for you (worker/index.js signs for it).
     hash.startsWith('#/connect') ? <Connect /> :
-    // #/deploy: self-serve apps in the pool (a commit to the ops repo each).
-    hash === '#/deploy' || hash.startsWith('#/deploy/') ? <Deploy /> :
+    // #/deploy: self-serve apps in the pool (worker/apps.js). Not linked yet: the plumbing, for testing.
+    route === '#/deploy' ? <Deploy /> :
     // #/data/<net>/<publisher>/<repo>: one repo's public page, the link a publisher shares.
     hash.startsWith('#/data/') ? <RepoPage key={hash} {...parseRepoHash(hash)} /> :
     <Landing />;
 
   return (
     <>
-      <Nav />
-      {NETWORKS[net].chain.testnet && <div className="netBanner" role="note">Testnet: test tokens, no real value.</div>}
+      <Nav page={isExplore ? 'explore' : isAccount ? 'account' : isRepo ? 'repo' : 'home'} />
       {page}
       <Footer />
     </>

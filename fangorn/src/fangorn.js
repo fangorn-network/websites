@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createPublicClient, createWalletClient, custom, http, getAddress, erc20Abi } from 'viem';
 import { BaseSepoliaConfig, BaseConfig } from '@fangorn-network/sdk/lib/config.js';
 import { useAuth } from './authContext.js';
@@ -8,10 +8,10 @@ import { useAuth } from './authContext.js';
 // purpose: the SDK root entry pulls the graph engine, Pinata and the ZK gadgets (bb.js/noir
 // WASM) into the bundle, and the hub's reads need none of it.
 //
-// A repo lives on one network, and its links name it (#/data/<net>/…). Testnet is the
-// default wherever none is named: publishing, buying, balances and apps are testnet only.
-// Base mainnet has a DataRegistry and nothing else yet (no upload worker, no
-// SettlementRegistry), so the site reads it and never writes to it.
+// The site runs on one network, set at build time by VITE_NETWORK (baseSepolia, the default,
+// or base): the account, publishing, balances and apps all use it. A repo's link still names
+// its network (#/data/<net>/…), so a link to a repo on the other one still reads.
+// Base mainnet has a DataRegistry and no upload worker yet, so publishing there would be refused.
 //
 // Every getLogs window is one eth_getLogs, and both chains make a block every 0.2s
 // (432k a day), so a 50k window (what publicnode takes; base.org takes 200) is about
@@ -24,33 +24,16 @@ export const NETWORKS = {
   baseSepolia: { ...BaseSepoliaConfig, rpcUrl: env.VITE_RPC_URL || BaseSepoliaConfig.rpcUrl, logWindow: BigInt(env.VITE_LOG_WINDOW || 50_000) },
   base: { ...BaseConfig, rpcUrl: env.VITE_BASE_RPC_URL || BaseConfig.rpcUrl, logWindow: BigInt(env.VITE_BASE_LOG_WINDOW || 50_000) },
 };
-export const DEFAULT_NET = 'baseSepolia';
 export const isNet = (net) => Object.hasOwn(NETWORKS, net);
-/** Whether `net` sells records: only a network with a SettlementRegistry can. */
-export const sells = (net) => Boolean(NETWORKS[net].settlementRegistryContractAddress);
+export const DEFAULT_NET = isNet(env.VITE_NETWORK) ? env.VITE_NETWORK : 'baseSepolia'; // vite.config.js refuses any other value
 
-// The network the site shows: one at a time, like Stripe's test mode. The nav's switch picks it
-// and each browser keeps the choice; a link that names a network (a repo's page) switches to it.
-// Every list, balance and publish is that network's alone; testnet shows a banner on every page.
-const NET_KEY = 'fangorn-network';
-let current = DEFAULT_NET;
-try { const saved = localStorage.getItem(NET_KEY); if (isNet(saved)) current = saved; } catch { /* no storage: the default */ }
-const listeners = new Set();
-export function setNet(net) {
-  if (!isNet(net) || net === current) return;
-  current = net;
-  try { localStorage.setItem(NET_KEY, net); } catch { /* not kept */ }
-  for (const l of listeners) l();
-}
-/** The network the site shows. */
-export const useNet = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => current);
-
-// The testnet, for everything that isn't per repo.
+// The site's network, for everything that isn't per repo.
 export const NETWORK = NETWORKS[DEFAULT_NET];
 export const CHAIN = NETWORK.chain;
 
-// USDC, for the balance display: Circle's Base Sepolia USDC.
-export const USDC_ADDRESS = env.VITE_USDC_ADDRESS ?? '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+// USDC, for the balance display: Circle's USDC on the site's network.
+const USDC = { baseSepolia: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', base: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' };
+export const USDC_ADDRESS = env.VITE_USDC_ADDRESS || USDC[DEFAULT_NET];
 
 // Reads go through a client per network on the SDK's chain/RPC, so they hit the right
 // network regardless of the wallet's current one. Multicall batching folds the
@@ -84,7 +67,7 @@ export async function walletClientFor(wallet, address) {
   });
 }
 
-/** The wallet's native ETH (wei) on `net`, and its USDC (6-decimal base units) where the site spends it (testnet), raw. */
+/** The wallet's native ETH (wei) on `net`, and its USDC (6-decimal base units) on the site's network, raw. */
 export async function readBalances(address, net = DEFAULT_NET) {
   const account = getAddress(address), client = clientOf(net);
   const [eth, usdc] = await Promise.all([

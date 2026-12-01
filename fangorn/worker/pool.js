@@ -1,32 +1,31 @@
 // The westmarch pool, as fangorn.network talks to it: over a service binding (POOL), with the pool's ADMIN_TOKEN, and
-// acting for a person with x-westmarch-owner (westmarch's worker/control.js). The pool is the source of truth for apps;
-// this Worker holds the policy (plans, prices, splits).
+// acting for a person with x-westmarch-owner. The client is westmarch's own (@fangorn-network/westmarch/control, the
+// one `westmarch apps` uses); this only takes the owner per call and reads a missing app as null. The pool is the source
+// of truth for apps; this Worker holds the policy (plans, prices, splits).
 
-export const OWNER_HEADER = 'x-westmarch-owner';
+import { apps } from '@fangorn-network/westmarch/control';
 
 /** `fetcher`: (url, init) → Response (env.POOL.fetch.bind(env.POOL), or a test's). */
 export function poolOf({ fetcher, token, base = 'https://pool' }) {
-  const admin = async (method, path, { body, owner, query = '' } = {}) => {
-    const res = await fetcher(`${base}/_pool${path}${query}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, ...(owner && { [OWNER_HEADER]: owner }), ...(body !== undefined && { 'content-type': 'application/json' }) },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    });
-    return { status: res.status, body: await res.json().catch(() => ({})) };
-  };
-  const must = (r) => {
-    if (r.status >= 300) throw Object.assign(new Error(r.body?.error ?? `the pool answered ${r.status}`), { status: r.status >= 500 ? 502 : r.status });
-    return r.body;
+  const as = (owner) => apps({ api: `${base}/_pool`, token, owner, fetch: fetcher });
+  const operator = as();
+  // The pool's 5xx is our 502; its 4xx (no such app, too many apps, a bad config) is the caller's.
+  const must = async (p) => {
+    try { return await p; } catch (e) { throw Object.assign(e, { status: e.status >= 500 ? 502 : e.status ?? 502 }); }
   };
   return {
-    admin,
-    list: async (owner) => must(await admin('GET', '/apps', { owner })).apps,
-    get: async (name, owner) => { const r = await admin('GET', `/apps/${name}`, { owner }); return r.status === 404 ? null : must(r); },
-    put: async (name, config, owner, { hostname = true } = {}) => must(await admin('PUT', `/apps/${name}`, { body: config, owner, query: hostname ? '' : '?hostname=none' })),
-    remove: async (name, owner) => must(await admin('DELETE', `/apps/${name}`, { owner })),
-    action: async (name, action, owner) => must(await admin('POST', `/apps/${name}/${action}`, { owner })),
-    routes: async (publisher, repo) => must(await admin('GET', `/routes?publisher=${publisher}&repo=${encodeURIComponent(repo)}`)).routes,
+    list: (owner) => must(as(owner).list()),
+    get: async (name, owner) => {
+      try { return await as(owner).get(name); } catch (e) { if (e.status === 404) return null; return must(Promise.reject(e)); }
+    },
+    put: (name, config, owner, opts) => must(as(owner).put(name, config, opts)),
+    remove: (name, owner) => must(as(owner).remove(name)),
+    action: (name, action, owner) => {
+      if (!['pause', 'resume', 'run'].includes(action)) throw Object.assign(new Error(`no action ${action}`), { status: 404 });
+      return must(as(owner)[action](name));
+    },
+    routes: (publisher, repo) => must(operator.routes(publisher, repo)),
     /** A request to a pooled app's own routes (/publish, /mcp…), by path. */
-    app: (name, path, init) => fetcher(`${base}/apps/${name}${path}`, init),
+    app: (name, path, init) => operator.app(name, path, init),
   };
 }

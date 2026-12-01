@@ -3,7 +3,7 @@
 .hero {
   position: relative;
   isolation: isolate;
-  padding: 96px 20px 32px;
+  padding: clamp(56px, 8vw, 112px) var(--gutter) 44px;
   text-align: center;
 }
 
@@ -30,18 +30,18 @@
 
 .h1 {
   font-family: var(--display);
-  font-size: clamp(40px, 6.5vw, 76px);
+  font-size: clamp(2.25rem, 6vw, 4.25rem);
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.04em;
-  max-width: 860px;
+  max-width: 800px;
   margin: 0 auto 22px;
   color: var(--ink);
   text-wrap: balance;
 }
 
 .sub {
-  font-size: 20px;
+  font-size: clamp(1.0625rem, 2vw, 1.25rem);
   font-weight: 400;
   color: var(--sub);
   max-width: 600px;
@@ -55,7 +55,7 @@
   gap: 12px;
   justify-content: center;
   flex-wrap: wrap;
-  margin-top: 32px;
+  margin-top: 24px;
 }
 
 .btnA, .btnB {
@@ -89,671 +89,90 @@
 .btnB:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--line2); }
 .btnB:disabled { opacity: 0.4; cursor: default; }
 
-.soonWrap { position: relative; }
-/* Absolutely placed so the caption doesn't stretch the CTA row's other button. */
-.soon {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 12px;
-  color: var(--sub);
+.heroNote { margin-top: 16px; font-size: 0.875rem; color: var(--sub); }
+
+.section {
+  width: min(100%, 72rem);
+  padding: clamp(32px, 5vw, 60px) var(--gutter);
+  margin-inline: auto;
 }
 
-/* Closing line and CTAs. */
-.coda { text-align: center; }
-
-/* ── cartridge ───────────────────────────────────────────────────────────── */
-
-.cart { max-width: 640px; margin: 48px auto 0; }
-
-.rig {
-  --tint: var(--hi);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 8px;
-}
-
-.cartBtn {
-  flex: 0 1 320px;
-  background: none;
-  border: none;
-  border-radius: 20px;
-  padding: 0;
-}
-
-.cartBtn:focus-visible { outline: 2px solid var(--hi); outline-offset: 4px; }
-.cartBtn svg { width: 100%; overflow: visible; display: block; }
-.cartBtn:hover .shell { stroke: var(--hi); }
-
-/* ── screen: idle until the LED comes on, then shows the cartridge's demo ── */
-
-/* A little CRT set: cabinet, bulged glass with scanlines and glow, knobs on the
-   right, rabbit-ear antenna on top. */
-.screen {
-  position: relative;
-  flex: 0 0 248px;
-  height: 148px;
-  margin-bottom: 14px;
-  padding: 10px 40px 10px 10px;
-  --text: #eef3ec;
-  --sub: #a9bdb1;
-  --dim: #6e8478;
-  --tint: var(--sun);
-  border: 1.5px solid var(--line2);
-  border-radius: 16px;
-  background: var(--s1);
-  box-shadow: var(--shadow), inset 0 -4px 0 rgba(0, 0, 0, 0.08);
-  text-align: left;
-  font-family: var(--mono);
-  font-size: 12px;
-}
-
-/* Cable from the console to the set. */
-.screen::before {
-  content: '';
-  position: absolute;
-  right: 100%;
-  bottom: 28px;
-  width: 28px;
-  border-top: 3px solid var(--line2);
-  border-radius: 2px;
-}
-
-/* Little feet. */
-.screen::after {
-  content: '';
-  position: absolute;
-  left: 18px;
-  right: 18px;
-  top: 100%;
-  height: 5px;
-  border-left: 18px solid var(--line2);
-  border-right: 18px solid var(--line2);
-  border-radius: 0 0 3px 3px;
-}
-
-.antenna {
-  position: absolute;
-  left: calc(50% - 15px);
-  bottom: 100%;
-  width: 30px;
-  height: 7px;
-  border-radius: 10px 10px 0 0;
-  background: var(--line2);
-}
-.antenna::before, .antenna::after {
-  content: '';
-  position: absolute;
-  bottom: 4px;
-  left: 50%;
-  width: 2px;
-  height: 38px;
-  background: var(--line2);
-  transform-origin: bottom;
-  transform: rotate(-28deg);
-}
-.antenna::after { transform: rotate(24deg); }
-
-/* The tube: rounded more than the cabinet so it reads as curved glass. */
-.glass {
-  position: relative;
-  height: 100%;
-  overflow: hidden;
-  border-radius: 22px / 28px;
-  background: radial-gradient(ellipse at 50% 45%, #13241b 0%, var(--night) 70%);
-  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.75), 0 0 0 3px var(--s3);
-  text-shadow: 0 0 6px color-mix(in srgb, currentColor 55%, transparent);
-  animation: flicker 6s steps(1) infinite;
-}
-/* Scanlines and a glare highlight over the content. */
-.glass::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse at 28% 18%, rgba(255, 255, 255, 0.1), transparent 45%),
-    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.28) 0 1px, transparent 1px 3px);
-}
-@keyframes flicker { 0%, 100% { opacity: 1; } 47% { opacity: 0.93; } 48% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .glass { animation: none; } }
-
-/* Two dials and a speaker grille. */
-.knobs {
-  position: absolute;
-  right: 9px;
-  top: 14px;
-  bottom: 14px;
-  width: 22px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-.knobs i {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--s3);
-  border: 1.5px solid var(--line2);
-  background-image: linear-gradient(var(--line2), var(--line2));
-  background-size: 2px 6px;
-  background-position: 50% 1px;
-  background-repeat: no-repeat;
-}
-.knobs i + i { transform: rotate(60deg); }
-.knobs b {
-  flex: 1;
-  width: 14px;
-  margin-top: 4px;
-  background: repeating-linear-gradient(to bottom, var(--line2) 0 2px, transparent 2px 5px);
-}
-
-.idle, .result { position: absolute; inset: 0; padding: 12px 14px; }
-.idle { color: var(--dim); animation: idle 4.5s step-end infinite; }
-.cursor { animation: blink 1s step-end infinite; }
-
-.result { opacity: 0; animation: show 4.5s step-end infinite; }
-.prompt { color: var(--sub); }
-.hit { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--text); margin: 14px 0 4px; }
-.via { font-size: 11px; color: var(--tint); }
-.prompt, .hit > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-@keyframes idle { 0% { opacity: 1; } 34% { opacity: 0; } 78% { opacity: 1; } }
-@keyframes show { 0% { opacity: 0; } 34% { opacity: 1; } 78% { opacity: 0; } }
-@keyframes blink { 50% { opacity: 0; } }
-
-.cartBody { animation: insert 4.5s cubic-bezier(0.5, 0, 0.2, 1) infinite; }
-
-/* Drop in, small seat bounce, hold, eject. Iteration boundary = cartridge out. */
-@keyframes insert {
-  0%, 8%   { transform: translateY(-34px); }
-  28%      { transform: translateY(62px); }
-  31%      { transform: translateY(57px); }
-  34%, 78% { transform: translateY(62px); }
-  94%, 100% { transform: translateY(-34px); }
-}
-
-.shell { fill: var(--hi); stroke: var(--hi2); stroke-width: 1.5; transition: stroke 0.2s; }
-
-.well { fill: var(--hi2); }
-
-/* The sticker: a tag banner on top, the name clamped to two lines, the sub pinned
-   to the bottom. Sizes are SVG user units, so it scales with the console. */
-.sticker {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--s2);
-  outline: 1px solid color-mix(in srgb, var(--tint) 60%, transparent);
-  outline-offset: -1px;
-}
-.labelTag {
-  padding: 3px 6px;
-  font: 600 7px var(--mono);
-  letter-spacing: 0.14em;
-  color: var(--on-hi);
-  background: var(--tint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.labelName {
-  margin: auto 0;
-  padding: 0 6px;
-  font: 800 13px/1.1 var(--display);
-  letter-spacing: -0.01em;
-  color: var(--text);
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-.labelSub { padding: 0 6px 4px; font: 6px var(--mono); color: var(--dim); white-space: nowrap; }
-.grip { stroke: var(--hi2); stroke-width: 2; stroke-linecap: round; }
-
-/* Dark: --hi lifts to a pale mint for text, which made the shell a glaring slab
-   with grips nearly invisible on it. Deep moss body, mint edge and grips instead,
-   and a screen darker than the page so it doesn't vanish into --night. */
-:global(:root[data-theme="dark"]) .shell { fill: var(--ledge); stroke: var(--hi); }
-:global(:root[data-theme="dark"]) .well { fill: var(--s1); }
-:global(:root[data-theme="dark"]) .grip { stroke: var(--hi); stroke-opacity: 0.7; }
-:global(:root[data-theme="dark"]) .screen { background: var(--s2); border-color: var(--s3); }
-:global(:root[data-theme="dark"]) .glass { background: radial-gradient(ellipse at 50% 45%, #0f1c15 0%, #050a07 70%); }
-
-.cartTab { fill: var(--s2); stroke: var(--line2); stroke-width: 1.5; }
-/* Edge-connector contacts: the one warm colour, it's what says "plugs in". */
-.pin { stroke: var(--sun); stroke-width: 2.4; }
-
-.top { fill: var(--s1); stroke: var(--line2); stroke-width: 1.5; stroke-linejoin: round; }
-.topFront { fill: var(--s2); stroke: var(--line2); stroke-width: 1.5; stroke-linejoin: round; }
-.slot { fill: var(--night); }
-.slotLip { stroke: var(--dim); stroke-width: 1.5; }
-.knob { fill: var(--sun); stroke: var(--dim); stroke-width: 1.2; }
-
-.console { fill: var(--s1); stroke: var(--line2); stroke-width: 1.5; }
-.port { fill: var(--s3); stroke: var(--dim); stroke-width: 1.2; }
-.portPins { stroke: var(--dim); stroke-width: 2; stroke-dasharray: 1.5 1.5; }
-.vent { stroke: var(--line2); stroke-width: 2; stroke-linecap: round; }
-.foot { fill: var(--line2); }
-.consoleText { font: 800 10px var(--display); letter-spacing: 0.3em; fill: var(--hi); }
-.consoleSmall { font: 6px var(--mono); letter-spacing: 0.1em; fill: var(--dim); }
-
-.led { fill: var(--dim); animation: led 4.5s step-end infinite; }
-
-@keyframes led {
-  0%, 34% { fill: var(--dim); filter: none; }
-  34%, 78% { fill: var(--sun); filter: drop-shadow(0 0 4px var(--sun)); }
-  78%, 100% { fill: var(--dim); filter: none; }
-}
-
-.cartCaption {
-  font-size: 15px;
-  color: var(--sub);
-  margin-top: 16px;
-}
-
-.hint { color: var(--sub); }
-
-
-@media (prefers-reduced-motion: reduce) {
-  .case:hover { transform: none; }
-  .cartBody, .led, .idle, .result, .cursor { animation: none; }
-  .idle { opacity: 0; }
-  .result { opacity: 1; }
-  .led { fill: var(--sun); }
-}
-
-/* ── shared section bits ─────────────────────────────────────────────────── */
-
-.section { padding: 80px 5%; max-width: 1120px; margin: 0 auto; }
-
-/* Full-width bands that break up the page. A band holds one .section, which keeps
-   the content width; the band adds the color and a little more air. */
-.band, .bandNight { padding: 32px 0; }
-.band { background: var(--s3); --line: var(--line2); }
-/* Night: the dark palette inside the light page. In dark mode the page is already
-   night, so the band lifts to a surface tone instead. */
-.bandNight {
-  background: var(--night);
-  --ink: #f1f6f2;
-  --text: #e3ece5;
-  --sub: #a2b6a9;
-  --line: #2c4235;
-  --hi: #4f9a72;
-  color: var(--text);
-}
-:global(:root[data-theme="dark"]) .bandNight { background: var(--s2); --line: #35503f; }
+.section + .section { padding-top: 0; }
+.band { background: var(--s3); border-block: 1px solid var(--line); }
 
 .h2 {
-  font-family: var(--display);
-  font-size: clamp(30px, 4vw, 44px);
-  font-weight: 800;
-  line-height: 1.05;
+  font: 800 clamp(1.875rem, 4vw, 2.625rem)/1.1 var(--display);
   letter-spacing: -0.035em;
   margin-bottom: 12px;
-  text-wrap: balance;
-}
-
-.sectionSub { font-size: 18px; color: var(--sub); margin-bottom: 28px; max-width: 680px; line-height: 1.55; }
-
-.caption {
-  text-align: center;
-  font-size: 15px;
-  color: var(--sub);
-  margin-top: 14px;
-}
-
-.link { font-size: 15px; color: var(--sub); transition: color 0.15s; }
-.link:hover { color: var(--hi); }
-
-.inline {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--hi2);
-  background: var(--s3);
-  border-radius: 6px;
-  padding: 2px 7px;
-}
-
-/* ── tabs ────────────────────────────────────────────────────────────────── */
-
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 8px;
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-}
-
-.tab, .tabOn {
-  font-size: 15px;
-  white-space: nowrap;
-  font-weight: 500;
-  padding: 6px 16px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: none;
-  color: var(--sub);
-  transition: color 0.15s, background 0.15s;
-}
-
-.tab:hover { color: var(--text); }
-.tabOn { color: var(--on-hi); background: var(--hi); }
-
-/* ── quickstart ──────────────────────────────────────────────────────────── */
-
-.terminal {
-  max-width: 760px;
-  margin: 0 auto;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--s2);
-}
-
-.cmd { position: relative; padding: 18px 20px; }
-
-.cmd pre {
-  font-family: var(--mono);
-  font-size: 14px;
-  line-height: 1.7;
   color: var(--ink);
-  /* Wrapped, not scrolled: a command you can't see the end of gets pasted wrong. */
-  white-space: pre-wrap;
-  word-break: break-all;
-  padding-right: 72px;
 }
 
-.copy {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--hi2);
+.sectionSub {
+  font-size: 1.0625rem;
+  color: var(--sub);
+  margin-bottom: 20px;
+  max-width: 66ch;
+}
+
+.link { color: var(--hi2); font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; }
+
+.doors, .plans { display: grid; gap: 16px; }
+.doors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.plans { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.door, .card {
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--s1);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+
+.door { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.doorTitle { font: 750 clamp(1.375rem, 3vw, 1.75rem)/1.15 var(--display); letter-spacing: -0.025em; }
+.doorBody { max-width: 48ch; }
+.door > :last-child { margin-top: auto; padding-top: 4px; }
+.cardTitle { font: 700 1.125rem/1.25 var(--display); color: var(--ink); }
+.cardBody { color: var(--sub); }
+.price { font: 800 2rem/1.3 var(--display); margin-block: 6px; }
+.price span { color: var(--sub); font: 500 0.875rem var(--sans); }
+
+.detailList { max-width: 48rem; border-top: 1px solid var(--line2); }
+.detailList details { border-bottom: 1px solid var(--line2); }
+.detailList summary { cursor: pointer; font-weight: 650; padding-block: 14px; }
+.detailList summary:hover { color: var(--hi2); }
+.detailList details > p { color: var(--sub); max-width: 68ch; margin-bottom: 12px; overflow-wrap: anywhere; }
+.detailList details > :last-child { margin-bottom: 16px; }
+
+.command, .cmd {
   background: var(--s1);
   border: 1px solid var(--line2);
+  border-radius: 12px;
+  padding: 14px;
+  margin-block: 12px;
+  min-width: 0;
+}
+
+.command { display: grid; gap: 8px; }
+.command pre, .cmd pre { font: 0.8125rem/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy {
+  justify-self: end;
+  color: var(--hi2);
+  background: var(--s2);
+  border: 1px solid var(--line2);
   border-radius: 999px;
-  padding: 4px 12px;
-  transition: color 0.15s, border-color 0.15s;
+  padding: 6px 12px;
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .copy:hover { border-color: var(--hi); }
+.contact { margin-top: 24px; color: var(--sub); }
 
-/* ── start: the two doors ───────────────────────────────────────────────── */
-
-.doors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
-
-.door {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 32px;
-  border: 1px solid var(--line);
-  border-radius: 28px;
-  background: var(--s1);
-  box-shadow: var(--shadow);
+@media (max-width: 640px) {
+  .doors, .plans { grid-template-columns: 1fr; }
+  .btnA, .btnB { padding: 10px 18px; }
 }
 
-.door .terminal { width: 100%; max-width: none; margin: 0; }
-.door .disclose { width: 100%; }
-.doorTitle { font-family: var(--display); font-size: 28px; font-weight: 800; letter-spacing: -0.03em; }
-.doorBody { font-size: 17px; color: var(--sub); }
-.doorNext { font-size: 16px; color: var(--sub); line-height: 1.6; }
-.doorNext q { color: var(--ink); font-weight: 500; }
-
-.more { display: flex; flex-direction: column; gap: 4px; margin-top: 24px; }
-.disclose { font-size: 16px; color: var(--sub); }
-.disclose summary { cursor: pointer; padding: 8px 0; color: var(--ink); font-weight: 600; }
-.disclose summary:hover { color: var(--hi); }
-.disclose p { margin: 8px 0 14px; max-width: 680px; line-height: 1.6; }
-.disclose .terminal { margin: 0; }
-
-/* ── one app, two doors ─────────────────────────────────────────────────── */
-
-.split {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  gap: 16px 56px;
-  margin-top: 20px;
-}
-
-.splitHub {
-  grid-row: span 2;
-  align-self: center;
-  padding: 32px;
-  border: 2px solid var(--hi);
-  border-radius: 28px;
-  background: var(--s1);
-  box-shadow: var(--shadow), 0 0 0 8px var(--glow);
-}
-
-.splitHub .caseBody { margin-bottom: 0; }
-
-/* The branches from the app to its two doors, drawn in the gap between columns. */
-.splitDoor {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--s1);
-  box-shadow: var(--shadow);
-}
-
-.splitDoor::before {
-  content: '';
-  position: absolute;
-  right: 100%;
-  top: 50%;
-  width: 56px;
-  border-top: 2px dashed var(--hi);
-}
-
-.splitWho { font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
-.splitText { font-size: 16px; color: var(--sub); }
-.splitCode { font-family: var(--mono); font-size: 14px; color: var(--hi2); background: var(--s3); border-radius: 8px; padding: 3px 8px; }
-.splitTools { font-family: var(--mono); font-size: 12px; color: var(--sub); word-break: break-all; }
-
-/* ── bento ───────────────────────────────────────────────────────────────── */
-
-.bento {
-  display: grid;
-  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 24px;
-}
-
-.card {
-  padding: 28px;
-  border-radius: 24px;
-  background: var(--s1);
-  box-shadow: var(--shadow);
-}
-
-.cardTitle { font-family: var(--display); font-size: 21px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin-bottom: 10px; }
-.cardBody { font-size: 16px; color: var(--sub); line-height: 1.6; }
-
-/* ── steps: the loop, numbered, joined by one rule ─────────────────────── */
-
-.steps {
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 32px;
-  margin-top: 40px;
-  border-top: 1px solid var(--line);
-}
-
-.step { padding-top: 24px; position: relative; }
-/* The note under the steps needs air, or it reads as overflow from step 3. */
-.steps + .sectionSub { margin-top: 48px; margin-bottom: 0; }
-/* A short accent on the rule marks where each step starts. */
-.step::before {
-  content: '';
-  position: absolute;
-  top: -2px;
-  left: 0;
-  width: 40px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--hi);
-}
-
-
-.stepWho {
-  display: block;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--sub);
-  margin-bottom: 8px;
-}
-
-/* ── principles: statement left, ruled list right ─────────────────────── */
-
-.principles {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 64px;
-  align-items: start;
-}
-
-.statement {
-  font-family: var(--display);
-  font-size: clamp(22px, 2.4vw, 30px);
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-  margin: 24px 0 28px;
-}
-
-.moreLink { font-weight: 600; color: var(--hi); }
-.moreLink:hover { text-decoration: underline; }
-
-.rules { list-style: none; }
-.rules li { padding: 24px 0; border-top: 1px solid var(--line); }
-.rules li:first-child { padding-top: 0; border-top: 0; }
-
-/* ── versus: label left, answer right ─────────────────────────────────── */
-
-.versus { margin-top: 32px; }
-.versusRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: 32px;
-  padding: 28px 0;
-  border-top: 1px solid var(--line);
-}
-.versusRow:last-child { border-bottom: 1px solid var(--line); }
-.versusLabel { font-family: var(--display); font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; }
-.versusRow dd { margin: 0; max-width: 620px; }
-
-/* ── live apps ──────────────────────────────────────────────────────────── */
-
-.casesHead { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
-
-.caseGrid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 16px;
-}
-
-.case {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  padding: 28px;
-  background: var(--s1);
-  box-shadow: var(--shadow);
-  transition: border-color 0.2s, transform 0.2s cubic-bezier(0.3, 1.4, 0.5, 1);
-}
-
-.case:hover { border-color: var(--hi); transform: translateY(-3px) rotate(-0.4deg); }
-
-.caseTop { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
-
-.pill, .badge, .ready, .stat {
-  font-size: 12px;
-  font-weight: 600;
-  border-radius: 999px;
-  padding: 3px 11px;
-}
-
-.pill { color: var(--night); background: color-mix(in srgb, var(--sun) 50%, #fff); }
-.badge { color: var(--hi2); background: var(--s3); }
-
-.caseName { font-family: var(--display); font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
-.caseBody { font-size: 16px; color: var(--sub); margin: 6px 0 14px; line-height: 1.6; }
-
-.stat {
-  align-self: flex-start;
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 13px;
-  color: var(--ink);
-  background: var(--s2);
-  border: 1px solid var(--line);
-  margin-bottom: 18px;
-}
-
-.caseLinks { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: auto; }
-
-.btnSm {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--on-hi);
-  background: var(--hi);
-  padding: 7px 16px;
-  border-radius: 999px;
-  box-shadow: 0 3px 0 var(--ledge);
-  transition: background 0.15s, transform 0.1s, box-shadow 0.1s;
-}
-
-.btnSm:hover { background: var(--hi2); }
-.btnSm:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ledge); }
-
-
-@media (max-width: 860px) {
-  .hero { padding: 64px 16px 40px; }
-  .section { padding: 40px 16px; }
-  .band, .bandNight { padding: 16px 0; }
-  .bento, .caseGrid, .doors, .split, .principles, .versusRow { grid-template-columns: 1fr; }
-  .principles { gap: 32px; }
-  .versusRow { gap: 8px; }
-  .splitDoor::before { display: none; }
-  .splitHub { grid-row: auto; }
-}
-
-/* Door commands get the full width: the copy button floats and the text wraps
-   around it instead of reserving a column, so `fangorn-builder@fangorn` never splits. */
-.door .cmd pre { font-size: 12.5px; padding-right: 0; word-break: normal; overflow-wrap: anywhere; }
-.door .copy { position: static; float: right; margin: 0 0 4px 12px; }
-.door .cmd { padding: 16px 18px; }
-
-/* Phones: console above its screen, both full width, no cable between them. */
-@media (max-width: 600px) {
-  .steps { grid-template-columns: 1fr; gap: 0; border-top: 0; }
-  .step { border-top: 1px solid var(--line); padding: 24px 0; }
-  .rig { flex-direction: column; align-items: center; gap: 16px; }
-  .cartBtn { flex: none; width: min(320px, 100%); }
-  .screen { flex: none; width: min(320px, 100%); margin: 40px 0 6px; }
-  .screen::before { display: none; }
-}
+.connect { max-width: 52rem; overflow-wrap: anywhere; }

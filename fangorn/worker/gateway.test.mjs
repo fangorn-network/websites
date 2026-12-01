@@ -2,7 +2,7 @@
 // /api/publish (worker/gateway.js): a Fangorn token publishes through whichever app takes the repo, or the caller's
 // personal app, made on first use; metered against the plan; past it, paid per publish over x402.
 import assert from 'node:assert';
-import { publish, shapeOf, personalName } from './gateway.js';
+import { publish, shapeOf, personalName, ensurePersonal } from './gateway.js';
 import { grants } from './grants.js';
 import { meter, PLANS } from './meter.js';
 import { priced } from './x402.js';
@@ -70,6 +70,16 @@ await assert.rejects(call({ app: 'logs', repo: 'notes', record: rec('x') }), /do
 assert.deepEqual(out.via, { app: 'watchroom', runtime: 'dedicated' });
 assert.equal(seenDedicated[0].url, 'https://watchroom.fangorn.network/publish');
 assert.deepEqual([seenDedicated[0].grant.kind, seenDedicated[0].grant.repos, seenDedicated[0].grant.perDay], ['derived', ['watchroom'], 1]);
+
+// a signed-in session (the account page): a grant resolved by the caller, not a token; same route, same meter
+({ out } = await (async () => { const res = await publish(ctx, { kind: 'global', address: ME, wallet: 'w1', user: 'u1' }, { repo: 'notes', record: rec('s1') }, post({})); return { out: await res.json() }; })());
+assert.equal(out.via.app, personal);
+assert.match(fp.published.at(-1).auth, /^Bearer fgn_d_/);
+
+// ensurePersonal: the account page's call at sign-in; idempotent
+const OTHER = '0xDeF0000000000000000000000000000000000002';
+assert.deepEqual(await ensurePersonal(ctx, OTHER), { name: personalName(OTHER), created: true, paused: false });
+assert.equal((await ensurePersonal(ctx, OTHER)).created, false);
 
 // a failed forward gives the reservation back
 const used = (await meterOf(ME).state()).used.commits;

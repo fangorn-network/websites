@@ -3,6 +3,7 @@ import landing from './Landing.module.css';
 import styles from './Deploy.module.css';
 import { useAuth } from './authContext';
 import { appOf, deployedName, NETWORKS } from './deploy';
+import { useApi } from './Apps';
 
 /** "GET /search = $0.001" lines → { "GET /search": "$0.001" }, or undefined when there are none. */
 const pricesOf = (text) => {
@@ -57,7 +58,7 @@ function AppRow({ app, call, busy }) {
 }
 
 export default function Deploy() {
-  const { ready, authenticated, login, getAccessToken, user } = useAuth();
+  const { ready, authenticated, login, user } = useAuth();
   const [network, setNetwork] = useState('baseSepolia');
   const [app, setApp] = useState({ name: '', title: '', follow: '', instructions: '', publishPerDay: '', prices: '' });
   const [mine, setMine] = useState(null);
@@ -69,15 +70,13 @@ export default function Deploy() {
   try { appOf(request); } catch (e) { problem = e.message; }
   const me = user?.wallet?.address;
 
+  // useApi: the signed-in session, plus the local caller header under `pnpm run local` (worker/index.js).
+  const call0 = useApi();
   const api = useCallback(async (method, path = '', body) => {
-    const res = await fetch(`/api/apps${path}`, {
-      method, headers: { 'content-type': 'application/json', authorization: `Bearer ${await getAccessToken()}` },
-      ...(body && { body: JSON.stringify(body) }),
-    });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(out.error || `answered ${res.status}`);
+    const out = await call0(method, `/api/apps${path}`, body);
+    if (out.paymentRequired) throw new Error('This needs a paid plan.');
     return out;
-  }, [getAccessToken]);
+  }, [call0]);
 
   useEffect(() => {
     if (!ready || !authenticated) return;

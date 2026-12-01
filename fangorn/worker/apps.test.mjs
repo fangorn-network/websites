@@ -11,11 +11,12 @@ const SPLIT = '0x5911111111111111111111111111111111111111';
 const fp = fakePool({ apps: { 'taken-sepolia': { owner: YOU, config: { network: 'baseSepolia', follow: [`${A}/x`] } } } });
 const plans = { [ME]: 'free', [YOU]: 'pro' };
 const splitsAsked = [];
-const a = apps({
+const ctx = {
   pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }), plan: async (o) => plans[o] ?? 'free',
   payToFor: async (o) => { splitsAsked.push(o); return { payTo: SPLIT }; }, x402: { network: 'eip155:8453', facilitator: 'https://facilitator.payai.network' },
   chain: { headOf: async (_n, pub, repo) => repo !== 'nothing' }, perOwner: 2,
-});
+};
+const a = apps(ctx);
 
 // create: the pool name, owned by the caller, at fangorn.network/apps/<name> until it has a hostname
 const made = await a.create(ME, { name: 'kelp', network: 'baseSepolia', follow: `${A}/kelp`, title: 'Kelp surveys' });
@@ -79,3 +80,12 @@ await assert.rejects(a.update(ME, 'u-abc0000000-sepolia', { follow: [`${A}/x`] }
 
 assert.equal(routesOf({}), null);
 console.log('apps ok');
+
+// named apps are on Pro: free gets the personal app only (unless appsPerPlan says otherwise)
+{
+  const strict = apps({ ...ctx, perOwner: undefined });
+  await assert.rejects(strict.create(ME, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 403 && e.body?.upgrade === true);
+  const loose = apps({ ...ctx, perOwner: undefined, appsPerPlan: { free: 5 } });
+  assert.equal((await loose.create(ME, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'freebie-sepolia');
+  console.log('apps per plan ok');
+}

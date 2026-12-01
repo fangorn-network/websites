@@ -1,5 +1,5 @@
 // What a hosted app (a westmarch Worker deployed from the ops repo) costs us a month, and what we charge for it.
-// Shared by the deploy page (src/Deploy.jsx) and /api/deploy (worker/deploy.js), which quotes again rather than
+// Used by /api/deploy (worker/deploy.js), which quotes again rather than
 // trusting the page's number.
 //
 // Price: free inside every free limit (freeOf(network)): a free mainnet app is a read-only index (no gas, no uploads),

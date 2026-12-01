@@ -39,16 +39,17 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { PrivyClient } from '@privy-io/node';
-import { BaseSepoliaConfig } from '@fangorn-network/sdk';
+import { deployedNetwork } from '@fangorn-network/westmarch/core/network';
 import { grants, appOf, reposOf, perDayOf, updateFor, MAX_BATCH, PER_DAY as PER_DAY_DEFAULT } from './grants.js';
 import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy.js';
 import { apps, route as appsRoute } from './apps.js';
-import { publish, receiptOf, personalName, personalConfig } from './gateway.js';
+import { publish, receiptOf, personalName, personalConfig, ensurePersonal } from './gateway.js';
 import { meter, PLANS, MAX_MONTHS, usd } from './meter.js';
 import { poolOf } from './pool.js';
 import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
 import { splits, FEE_BPS } from './splits.js';
 import { mcp } from './mcp.js';
+import { fakePool } from './mockpool.js';
 import { privateKeyToAccount } from 'viem/accounts';
 
 const REGISTRY = 'https://registry-sepolia.fangorn.network'; // REGISTRY_URL overrides (an environment's own registry)
@@ -99,6 +100,8 @@ async function addressOf(privy, accessToken) {
 
 /** Who's asking: a Fangorn token (fgn_g_…) or a Privy access token → their address. */
 async function callerOf(req, env) {
+  const local = localCaller(env, req);
+  if (local) return local.address;
   const t = bearer(req);
   if (!t) throw fail(401, 'Authorization: Bearer <your Fangorn token>');
   if (t.startsWith('fgn_')) {
@@ -110,7 +113,7 @@ async function callerOf(req, env) {
 }
 
 /** The network /api/sign signs for: Base Sepolia, or another deployment of it (DEPLOYMENT, JSON, e.g. a local sandbox chain). */
-const signingNetwork = (env) => (env.DEPLOYMENT ? { ...BaseSepoliaConfig, ...JSON.parse(env.DEPLOYMENT) } : BaseSepoliaConfig);
+const signingNetwork = (env) => deployedNetwork('baseSepolia', env.DEPLOYMENT);
 
 /**
  * Sandbox signing, in place of Privy: SANDBOX_KEYS (JSON { name: private key }) signs for those addresses. Only when
@@ -123,8 +126,27 @@ function sandboxOf(env, req) {
   return Object.fromEntries(Object.entries(JSON.parse(env.SANDBOX_KEYS)).map(([who, key]) => [who, privateKeyToAccount(key)]));
 }
 
+/**
+ * `pnpm run local` (LOCAL_MOCKS): the pool is an in-memory one (worker/mockpool.js) and the caller is whoever the
+ * x-local-address header says (the dev site sends the signed-in wallet's), so no Privy secrets or pool are needed.
+ * Like sandbox signing: never in production, and only for requests to localhost.
+ */
+const isLocal = (env, req) => Boolean(env.LOCAL_MOCKS) && env.ENVIRONMENT !== 'production' && ['localhost', '127.0.0.1'].includes(new URL(req.url).hostname);
+let localPool;
+const localPoolFetch = () => (localPool ??= fakePool()).fetcher;
+/** The local caller: { address, wallet, user } from x-local-address, or null. */
+function localCaller(env, req) {
+  if (!isLocal(env, req)) return null;
+  const address = req.headers.get('x-local-address');
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address ?? '')) throw fail(401, 'local mode: send x-local-address (the dev site does once you sign in)');
+  return { address, wallet: `local:${address.toLowerCase()}`, user: `local:${address.toLowerCase()}` };
+}
+
 const meterOf = (env) => (address) => env.METER.get(env.METER.idFromName(address.toLowerCase()));
+// A real pool (POOL + POOL_ADMIN_TOKEN) wins, also locally (`pnpm run local:pool`); LOCAL_MOCKS without one is the mock.
+const mockPool = (env) => Boolean(env.LOCAL_MOCKS) && env.ENVIRONMENT !== 'production' && !(env.POOL && env.POOL_ADMIN_TOKEN);
 const poolFrom = (env) => {
+  if (mockPool(env)) return poolOf({ fetcher: localPoolFetch(), token: 'local' });
   if (!env.POOL || !env.POOL_ADMIN_TOKEN) throw fail(503, 'the pool is not connected yet');
   return poolOf({ fetcher: (u, i) => env.POOL.fetch(u, i), token: env.POOL_ADMIN_TOKEN });
 };
@@ -156,13 +178,15 @@ const appsOf = (env, site) => {
       return made.payToFor(owner);
     },
     x402: pay, chain: chain(), site,
+    // FREE_APPS: named apps on the free plan (default 0: Pro only). For testing on staging without paying.
+    ...(env.FREE_APPS != null && { appsPerPlan: { free: Number(env.FREE_APPS) } }),
   });
 };
 
 /** /api/me: who, their plan and usage, and their apps. */
 async function me(env, address, site) {
   const s = await meterOf(env)(address).state();
-  const list = env.POOL ? await appsOf(env, site).list(address).catch(() => []) : [];
+  const list = env.POOL || env.LOCAL_MOCKS ? await appsOf(env, site).list(address).catch(() => []) : [];
   return { address, plan: s.plan, paidThrough: s.paidThrough, month: s.month, usage: s.used, limits: s.limits, payments: s.payments.slice(0, 10), apps: list, personal: personalName(address) };
 }
 
@@ -197,13 +221,23 @@ async function api(req, env, ctx, path) {
     return json({ token: await store.issueGlobal({ address: account.address, wallet: `sandbox:${body.who}`, user: `sandbox:${body.who}` }), address: account.address });
   }
   if (path === '/api/tokens') {
-    const who = await walletOf(privyOf(env), bearer(req));
+    const who = localCaller(env, req) ?? await walletOf(privyOf(env), bearer(req));
     if (req.method === 'POST') return json({ token: await store.issueGlobal(who), address: who.address });
     if (req.method === 'DELETE') { await store.revokeGlobal(who.user); return json({}); }
   }
   if (path === '/api/me' && req.method === 'GET') return json(await me(env, await callerOf(req, env), new URL(req.url).origin));
+  // The account page, at sign-in: make sure their personal app exists, then the same as GET /api/me.
+  if (path === '/api/me/app' && req.method === 'POST') {
+    const address = await callerOf(req, env);
+    await ensurePersonal({ pool: poolFrom(env) }, address, (await meterOf(env)(address).state()).plan);
+    return json(await me(env, address, new URL(req.url).origin));
+  }
   if (path === '/api/publish' && req.method === 'POST') {
-    try { return withCors(await publish(gatewayOf(env, ctx, '/api/publish', new URL(req.url).origin), bearer(req), body, req)); }
+    // A Fangorn token, or the account page's signed-in session (a Privy access token): the same global grant either way.
+    const t = bearer(req);
+    const local = localCaller(env, req);
+    const who = local ? { kind: 'global', ...local } : t && !t.startsWith('fgn_') ? { kind: 'global', ...await walletOf(privyOf(env), t) } : t;
+    try { return withCors(await publish(gatewayOf(env, ctx, '/api/publish', new URL(req.url).origin), who, body, req)); }
     catch (e) { if (e.status === 402) return json({ error: e.message, ...e.body }, 402); throw e; }
   }
   if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env), body);
@@ -307,6 +341,7 @@ export default {
       }
       // A pooled app's routes under this site, for apps without a hostname of their own.
       if (/^\/apps\/[a-z0-9-]+(\/|$)/.test(path)) {
+        if (isLocal(env, req) && mockPool(env)) return withCors(await localPoolFetch()(req.url, { method: req.method, headers: {} }));
         if (!env.POOL) return json({ error: 'the pool is not connected yet' }, 503);
         return withCors(await env.POOL.fetch(req));
       }

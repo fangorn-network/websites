@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "local": "node scripts/local.mjs",
+    "local:pool": "node scripts/local.mjs --pool",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -11,7 +13,7 @@
   },
   "dependencies": {
     "@fangorn-network/sdk": "^0.2.4",
-    "@fangorn-network/westmarch": "0.1.3",
+    "@fangorn-network/westmarch": "0.6.0",
     "@privy-io/node": "^0.39.0",
     "@privy-io/react-auth": "^3.33.1",
     "@semaphore-protocol/core": "^4.14.5",
