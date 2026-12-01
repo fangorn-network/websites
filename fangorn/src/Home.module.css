@@ -1317,3 +1317,20 @@ details > summary.h2 { cursor: pointer; }
   border: 1px solid var(--line2);
 }
 .topUp { display: grid; gap: 4px; }
+
+/* ── The account's one card: three tabs (connect, publish, consume) with the app's status beside them ── */
+.useHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.useTabs { margin: 0; border-bottom: 0; flex-wrap: wrap; }
+button.tab { background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
+button.tabOn { border-bottom-color: var(--hi); }
+/* A link-button inside running text: the sentence's size, the link colour. */
+.linkBtn.inlineLink { font-size: inherit; color: var(--hi2); }
+.linkBtn.inlineLink:hover { color: var(--hi); }
