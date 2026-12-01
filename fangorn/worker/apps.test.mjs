@@ -24,7 +24,8 @@ const a = apps(ctx);
 // create: the pool name, owned by the caller, at fangorn.network/apps/<name> until it has a hostname
 const made = await a.create(ME, { name: 'kelp', network: 'baseSepolia', follow: `${A}/kelp`, title: 'Kelp surveys' });
 assert.deepEqual([made.name, made.url, made.mcp, made.personal], ['kelp-sepolia', 'https://fangorn.network/apps/kelp-sepolia', 'https://fangorn.network/apps/kelp-sepolia/mcp', false]);
-assert.deepEqual(fp.apps['kelp-sepolia'].config, { name: 'Kelp surveys', network: 'baseSepolia', follow: [`${a_}/kelp`] });
+// it also follows <owner>/kelp (its agent card's repo, worker/cards.js) and relays: the personal app takes only <owner>/me
+assert.deepEqual(fp.apps['kelp-sepolia'].config, { name: 'Kelp surveys', network: 'baseSepolia', follow: [`${a_}/kelp`, `${ME}/kelp`], publishPerDay: 100 });
 assert.equal(fp.apps['kelp-sepolia'].owner, ME);
 
 for (const [input, status, why] of [
@@ -41,11 +42,17 @@ for (const [input, status, why] of [
 // follow rules beyond one repo: a publisher's everything, a name from anyone, prefixes. Only a single named repo has to
 // exist already; rules are taken as given (they're for repos to come too).
 const ruled = await a.create(YOU, { name: 'rules', network: 'baseSepolia', follow: [`${A}/*`, '*/kelp-surveys', 'nothing', `${A}/lb-*`, 'eonet-*', 'kelp-surveys'] });
-assert.deepEqual(ruled.config.follow, [`${a_}/*`, 'kelp-surveys', 'nothing', `${a_}/lb-*`, 'eonet-*']);
+assert.deepEqual(ruled.config.follow, [`${a_}/*`, 'kelp-surveys', 'nothing', `${a_}/lb-*`, 'eonet-*', `${YOU}/rules`]);
 for (const [follow, why] of [
   ['*', /every repo/], ['*/*', /every repo/], ['ab*', /at least 3/], ['0x12/kelp', /0x address/], [`${A}/a b`, /repo name/], ['/^x/', /0x address/],
 ]) await assert.rejects(a.create(YOU, { name: 'bad-rule', network: 'baseSepolia', follow: [follow] }), (e) => e.status === 400 && why.test(e.message), follow);
 await a.remove(YOU, 'rules-sepolia');
+// an owner's own everything already covers the card repo; publishPerDay 0 is kept (no relaying), not defaulted
+{
+  const c = (await a.create(YOU, { name: 'mine', network: 'baseSepolia', follow: [`${YOU}/*`], publishPerDay: 0 })).config;
+  assert.deepEqual([c.follow, c.publishPerDay], [[`${YOU}/*`], undefined]);
+}
+await a.remove(YOU, 'mine-sepolia');
 
 // publishing within the plan, and prices: x402 to the owner's split on Base
 const sold = await a.create(ME, { name: 'sold', network: 'baseSepolia', follow: `${A}/kelp`, publishPerDay: 50, prices: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
@@ -73,7 +80,7 @@ assert.equal(fp.apps['sold-sepolia'].config.x402, undefined);
 
 // the CLI's PUT: create-or-update by pool name; the network must match the name
 await route(a, 'PUT', '/api/apps/kelp-sepolia', ME, { network: 'baseSepolia', follow: [`${A}/kelp`, `${A}/kelp2`] });
-assert.deepEqual(fp.apps['kelp-sepolia'].config.follow, [`${a_}/kelp`, `${a_}/kelp2`]);
+assert.deepEqual(fp.apps['kelp-sepolia'].config.follow, [`${a_}/kelp`, `${a_}/kelp2`, `${ME}/kelp`]);
 await assert.rejects(route(a, 'PUT', '/api/apps/kelp-sepolia', ME, { network: 'base', follow: [`${A}/kelp`] }), /on baseSepolia/);
 await assert.rejects(route(a, 'PUT', '/api/apps/u-abc-sepolia', ME, { network: 'baseSepolia', follow: [`${A}/kelp`] }), /personal/);
 

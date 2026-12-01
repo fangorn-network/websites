@@ -9,17 +9,23 @@
 //   GET    /api/apps/<name>
 //   DELETE /api/apps/<name>
 //   POST   /api/apps/<name>/pause | resume | run
+//   POST   /api/apps/<name>/card                   → { card: { repo, url, txHash } }: bind its agent card (again)
 // <name> in a path is the app's name in the pool: <name>-sepolia on Base Sepolia, <name> on Base.
 //
 // Policy:
-//   - Publishing (relayed gas): up to the plan's publishPerDay (free 100, pro 1,000). On Base mainnet, and publishView
-//     anywhere, only on a paid plan: that's real gas.
+//   - Publishing (relayed gas): up to the plan's publishPerDay (free 100, pro 1,000), and that by default on Base
+//     Sepolia: the personal app takes only <owner>/me, so a named app is what /api/publish relays through for the repos it
+//     follows. On Base mainnet, and publishView anywhere, only on a paid plan: that's real gas.
+//   - A named app on Base Sepolia also follows <owner>/<its short name>: the repo its agent card is bound in
+//     (worker/cards.js), which it relays itself. That repo needn't exist yet.
 //   - prices: { "GET /search": "$0.001", "POST /mcp/*": "$0.01", … } (westmarch's x402 routes). Buyers pay USDC on
 //     X402_NETWORK to the owner's 0xSplits split (worker/splits.js): the owner's share and Fangorn's fee, on chain.
 //     A raw `x402` is refused: payTo is ours to set.
 //   - Names starting `u-` are personal apps (worker/gateway.js), made by /api/publish, not here. They're free.
 //   - Every other app is billed by use against its owner's balance (worker/billing.js). Removing one takes its last bill
 //     first (ctx.billNow).
+//   - A new app gets an agent card in Fangorn's registry (worker/cards.js, ctx.bindCard). The app is made either way: a
+//     card that didn't bind comes back as `cardError`, and POST …/card tries again.
 
 import { appOf, deployedName, followKind } from '../src/deploy.js';
 import { PLANS } from './meter.js';
@@ -57,7 +63,8 @@ function shortOf(name, network) {
 /**
  * ctx: { pool (worker/pool.js), plan (address → 'free' | 'pro'), balance (address → USD), billNow? ((owner, name) → a
  * last bill before removing), payToFor (address → { payTo }) (worker/splits.js), x402: { network, facilitator },
- * chain? ({ headOf }: follows must have commits), perOwner?, freeApps?, site? (this site's origin) }
+ * chain? ({ headOf }: follows must have commits), perOwner?, freeApps?, site? (this site's origin), bindCard? ((app's
+ * status) → { repo, url, txHash } | null: its agent card, signed by the caller) }
  */
 export function apps(ctx) {
   const { pool } = ctx;
@@ -80,6 +87,11 @@ export function apps(ctx) {
     if (input.x402 !== undefined) throw fail(400, 'set prices, not x402: Fangorn sets where payments go (your split)');
     const { config } = appOf({ ...input, name: short, network: network ?? input.network, title: input.title ?? input.name });
     const plan = await ctx.plan(owner), limits = PLANS[plan];
+    const cardRepo = config.network === 'baseSepolia' && !short.startsWith('u-') ? `${owner.toLowerCase()}/${short}` : null;
+    if (cardRepo) {
+      if (input.publishPerDay == null) config.publishPerDay = limits.publishPerDay;
+      if (!config.follow.includes(cardRepo) && !config.follow.includes(`${owner.toLowerCase()}/*`)) config.follow = [...config.follow, cardRepo];
+    }
     if ((config.publishPerDay ?? 0) > limits.publishPerDay) throw fail(403, `publishPerDay: up to ${limits.publishPerDay} on the ${plan} plan`);
     if (plan === 'free' && config.network === 'base' && config.publishPerDay) throw fail(403, 'publishing through an app on Base mainnet spends real gas: not open yet');
     if (plan === 'free' && config.publishView) throw fail(403, 'publishView spends gas on every new root: not open yet');
@@ -87,6 +99,7 @@ export function apps(ctx) {
     // from anyone, a prefix) are for repos that don't exist yet too: those are taken as given.
     if (ctx.chain) for (const f of config.follow) {
       const k = followKind(f);
+      if (f === cardRepo) continue;
       if (k.kind === 'repo' && !await ctx.chain.headOf(config.network, k.publisher, k.repo)) throw fail(400, `${f} has no commits yet: publish to it first`);
     }
     const routes = routesOf(input.prices);
@@ -101,6 +114,12 @@ export function apps(ctx) {
     const s = await pool.get(name, owner);
     if (!s) throw fail(404, `you have no app called "${name}"`);
     return s;
+  };
+  // A new app's card. Its failure is reported, not thrown: the app is made, and POST …/card tries again.
+  const carded = async (s) => {
+    if (!ctx.bindCard) return view(s);
+    try { const card = await ctx.bindCard(s); return { ...view(s), ...(card && { card }) }; }
+    catch (e) { return { ...view(s), cardError: e?.message ?? String(e) }; }
   };
   const named = async (owner, isNew) => {
     if (!isNew) return;
@@ -119,7 +138,7 @@ export function apps(ctx) {
       const { config, name } = await configOf(owner, short, input);
       if (await pool.get(name)) throw fail(409, `there's already an app called "${name}": pick another name`);
       await named(owner, true);
-      return view(await pool.put(name, config, owner));
+      return carded(await pool.put(name, config, owner));
     },
 
     /** The CLI's create-or-update: the whole config, named as the pool names it. */
@@ -131,7 +150,8 @@ export function apps(ctx) {
       if (had && had.config.network !== network) throw fail(400, `${name} is on ${had.config.network}`);
       const { config } = await configOf(owner, shortOf(name, network), { ...input, network }, { name, network });
       await named(owner, !had);
-      return view(await pool.put(name, config, owner));
+      const s = await pool.put(name, config, owner);
+      return had ? view(s) : carded(s);
     },
 
     async update(owner, name, input) {
@@ -146,7 +166,7 @@ export function apps(ctx) {
         };
         if ('title' in input) merged.title = input.title;
         const { config } = await configOf(owner, shortOf(name, was.network), merged, { name, network: was.network });
-        if (name.startsWith('u-')) throw fail(400, 'a personal app follows all your repos: pause or resume it, nothing else');
+        if (name.startsWith('u-')) throw fail(400, 'a personal app follows your "me" repo: pause or resume it, nothing else');
         s = await pool.put(name, config, owner);
       }
       if ('paused' in input && Boolean(input.paused) !== s.paused) {
@@ -162,7 +182,15 @@ export function apps(ctx) {
       return pool.remove(name, owner);
     },
     async action(owner, name, action) {
-      await mine(owner, name);
+      let s = await mine(owner, name);
+      if (action === 'card') {
+        if (!ctx.bindCard) throw fail(503, 'agent cards are not set up here');
+        // An app made before apps followed and relayed their card repo: its config again, which adds both.
+        if (!name.startsWith('u-') && s.config.network === 'baseSepolia') s = await this.update(owner, name, { follow: s.config.follow });
+        const card = await ctx.bindCard(s);
+        if (!card) throw fail(400, `${name} gets no agent card: only named apps on Base Sepolia do`);
+        return { card };
+      }
       if (action === 'resume' && !name.startsWith('u-')) await funded(owner, 'Resuming an app');
       return view(await pool.action(name, action, owner));
     },
@@ -171,7 +199,7 @@ export function apps(ctx) {
 
 /** Routes /api/apps[/<name>[/<action>]] for `owner` → the response body. */
 export async function route(a, method, path, owner, body) {
-  const m = path.match(/^\/api\/apps(?:\/([a-z0-9-]+))?(?:\/(pause|resume|run))?$/);
+  const m = path.match(/^\/api\/apps(?:\/([a-z0-9-]+))?(?:\/(pause|resume|run|card))?$/);
   if (!m) throw fail(404, 'not found');
   const [, name, action] = m;
   if (!name && method === 'GET') return { apps: await a.list(owner) };

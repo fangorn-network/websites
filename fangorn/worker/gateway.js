@@ -8,7 +8,9 @@
 //      own /publish; it isn't taken here.
 //   2. Where: the apps that follow every repo in the call and publish (the pool's /_pool/routes, pooled or dedicated).
 //      `app` picks one; else their personal app if it takes them, else the first pooled, else the first dedicated. None:
-//      their personal app (u-<address>, following <address>/*, in the pool on Base Sepolia), made on first use.
+//      into `me`, their personal app (u-<address>, in the pool on Base Sepolia), made on first use; into any other repo,
+//      a 404 saying to make an app that follows it. The personal app is the free one, so it follows <address>/me only:
+//      a repo with an app of its own is indexed (and relayed) by that app, on its owner's balance (worker/billing.js).
 //   3. Metered (worker/meter.js): within the plan, it goes; past it, it's paid for on its own over x402 (402 until the
 //      payment comes). (/api/plan's prepaid Pro still works but isn't offered.)
 //   4. Forwarded with a derived grant (one app, these repos, this many signatures, minutes): over the POOL binding to a
@@ -21,10 +23,13 @@ import { deployedName } from '../src/deploy.js';
 const fail = (status, message, extra) => Object.assign(new Error(message), { status, ...extra });
 const MAX_COMMITS = 50;
 
+/** The one repo the free personal app follows: <address>/me. */
+export const PERSONAL_REPO = 'me';
+
 /** The personal app's name in the pool. */
 export const personalName = (address, network = 'baseSepolia') => deployedName(`u-${address.slice(2, 12).toLowerCase()}`, network);
 export const personalConfig = (address, plan = 'free') => ({
-  name: `${address.toLowerCase()}'s repos`, network: 'baseSepolia', follow: [`${address.toLowerCase()}/*`], publishPerDay: PLANS[plan].publishPerDay,
+  name: `${address.toLowerCase()}'s repos`, network: 'baseSepolia', follow: [`${address.toLowerCase()}/${PERSONAL_REPO}`], publishPerDay: PLANS[plan].publishPerDay,
 });
 
 /** What a call publishes: { repos, commits (count), bytes (what storage takes, roughly) }. Westmarch checks the rest. */
@@ -62,12 +67,25 @@ async function routeFor({ pool }, address, repos, wanted) {
   return both.find((r) => r.name === personal) ?? both.find((r) => r.runtime === 'pool') ?? both[0] ?? null;
 }
 
-/** The caller's personal app, made if it isn't there: { name, created, paused }. The account page calls this at sign-in. */
+/**
+ * The caller's personal app, made if it isn't there: { name, created, paused }. The account page calls this at sign-in.
+ * One made before the personal app followed only `me` (<address>/*) is moved to `me` here.
+ */
 export async function ensurePersonal({ pool }, address, plan = 'free') {
-  const name = personalName(address), owner = address.toLowerCase();
+  const name = personalName(address), owner = address.toLowerCase(), config = personalConfig(address, plan);
   const had = await pool.get(name, owner);
-  if (!had) await pool.put(name, personalConfig(address, plan), owner, { hostname: false });
+  if (!had) await pool.put(name, config, owner, { hostname: false });
+  else if (JSON.stringify(had.config?.follow) !== JSON.stringify(config.follow)) await pool.put(name, { ...had.config, follow: config.follow }, owner);
   return { name, created: !had, paused: Boolean(had?.paused) };
+}
+
+/** No app takes these repos: into `me`, the personal app (made if need be); anything else needs an app of its own. */
+async function fallback(ctx, address, repos, plan) {
+  const other = repos.filter((r) => r !== PERSONAL_REPO);
+  if (other.length) {
+    throw fail(404, `none of your apps publishes into ${other.join(', ')}. Your free app takes "${PERSONAL_REPO}"; for any other repo, make an app that follows it (${ctx.site ?? 'https://fangorn.network'}/#/account)`, { body: { needsApp: other } });
+  }
+  return personalApp(ctx, address, plan);
 }
 
 /** The personal app as a publish route. Paused counts as there: unpause it from the account page. */
@@ -81,9 +99,10 @@ async function personalApp(ctx, address, plan) {
  * ctx: { grants (worker/grants.js store), meter (address → the account's Meter stub), pool (worker/pool.js), fetcher
  * (for dedicated apps), x402 (worker/x402.js priced(), or null), waitUntil?, site? (this site's origin) }.
  * `token`: a Fangorn token, or { kind: 'global', address, wallet, user } for a signed-in session.
- * `req`: the incoming request (its payment header, for x402). → Response
+ * `req`: the incoming request (its payment header, for x402). `unmetered`: Fangorn's own publishes for the person (an
+ * app's agent card, worker/cards.js), which don't count against their plan. → Response
  */
-export async function publish(ctx, token, body, req) {
+export async function publish(ctx, token, body, req, { unmetered = false } = {}) {
   // `token` is a bearer, or a global grant the caller already resolved (the account page's signed-in session).
   const g = typeof token === 'object' && token ? token : await ctx.grants.of(token);
   const site = ctx.site ?? 'https://fangorn.network';
@@ -91,7 +110,7 @@ export async function publish(ctx, token, body, req) {
   if ((g.kind ?? 'app') !== 'global') throw fail(403, "that's an app's grant: publish at that app's own /publish, or use your Fangorn token here");
   const address = g.address, shape = shapeOf(body), meter = ctx.meter(address);
   const plan = (await meter.state()).plan;
-  const route = (await routeFor(ctx, address, shape.repos, body.app)) ?? (await personalApp(ctx, address, plan));
+  const route = (await routeFor(ctx, address, shape.repos, body.app)) ?? (await fallback(ctx, address, shape.repos, plan));
 
   const { app: _app, payment: _payment, ...forwarded } = body;
   const forward = async () => {
@@ -103,6 +122,12 @@ export async function publish(ctx, token, body, req) {
   };
   const via = { app: route.name, runtime: route.runtime, ...(route.created && { created: true }) };
   const poke = () => { if (route.runtime === 'pool') ctx.waitUntil?.(ctx.pool.action(route.name, 'run').catch(() => {})); };
+
+  if (unmetered) {
+    const res = await forward();
+    if (res.ok) poke();
+    return withVia(res, { via });
+  }
 
   const held = await meter.reserve({ commits: shape.commits, bytes: shape.bytes });
   if (held.ok) {

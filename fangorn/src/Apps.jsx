@@ -7,7 +7,7 @@ import { followRule, followKind } from './deploy';
 import { pay402, refusalOf, usdcIn } from './x402';
 import { truncate } from './format';
 
-// Your apps in the pool (worker/apps.js, /api/apps): the personal one (made at sign-in, follows all your repos) and the
+// Your apps in the pool (worker/apps.js, /api/apps): the personal one (made at sign-in, follows your "me" repo) and the
 // ones you make. An app follows rules (src/deploy.js followRule): your own repos are checkboxes, "everything you
 // publish" is one more, and rules for anyone's repos (every repo with a name, everything a publisher publishes, one
 // repo) are added by kind. From a repo's page, "Add to my app" offers that repo, its name from anyone, or its publisher.
@@ -102,6 +102,25 @@ function useWalletUsdc(network, refresh) {
     return () => { stop = true; };
   }, [network, address, refresh]);
   return usdc;
+}
+
+/** Whether a new app's agent card is in Fangorn's registry (worker/cards.js), with a retry when it didn't bind. */
+function CardNote({ app, onBound }) {
+  const api = useApi();
+  const [state, setState] = useState({ busy: false, error: null });
+  if (app.card) return <p className={styles.controlNote}>Agents can find it in Fangorn’s registry in a minute or two.</p>;
+  if (!app.cardError) return null;
+  async function retry() {
+    setState({ busy: true, error: null });
+    try { onBound((await api('POST', `/api/apps/${app.name}/card`)).card); }
+    catch (e) { setState({ busy: false, error: e.message }); }
+  }
+  return (
+    <div className={styles.btnRow}>
+      <span className={styles.controlNote}>It isn’t listed in Fangorn’s registry yet: {state.error ?? app.cardError}</span>
+      <button className={styles.ghostBtnSm} type="button" disabled={state.busy} onClick={retry}>{state.busy ? 'Listing…' : 'Try again'}</button>
+    </div>
+  );
 }
 
 /** Top-up buttons for the apps balance, paid from the wallet's USDC. */
@@ -254,6 +273,7 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
       <Modal open={open} onClose={onClose} title="App ready">
         <p className={styles.colText}><b>{appTitle(made)}</b> is live. Share its link, or add it to your agent. New records show up within a few minutes.</p>
         <AppLinks app={made} />
+        <CardNote app={made} onBound={(card) => setMade({ ...made, card, cardError: null })} />
         <div className={styles.btnRow}><button className={styles.primaryBtn} type="button" onClick={onClose}>Done</button></div>
       </Modal>
     );
