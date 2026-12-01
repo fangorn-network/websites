@@ -77,6 +77,12 @@ assert.equal(fp.apps['sold-sepolia'].config.name, 'Sold out');
 assert.deepEqual(fp.apps['sold-sepolia'].config.x402.routes, { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' });
 u = await a.update(ME, 'sold-sepolia', { prices: null });
 assert.equal(fp.apps['sold-sepolia'].config.x402, undefined);
+// the account page's Access: one price on search, MCP tool calls and the full download, and {} back to public
+const paid = { 'GET /search': '$0.02', 'POST /mcp/*': '$0.02', 'GET /view.json': '$0.02' };
+await a.update(ME, 'sold-sepolia', { prices: paid });
+assert.deepEqual(fp.apps['sold-sepolia'].config.x402.routes, paid);
+await a.update(ME, 'sold-sepolia', { prices: {} });
+assert.equal(fp.apps['sold-sepolia'].config.x402, undefined);
 
 // the CLI's PUT: create-or-update by pool name; the network must match the name
 await route(a, 'PUT', '/api/apps/kelp-sepolia', ME, { network: 'baseSepolia', follow: [`${A}/kelp`, `${A}/kelp2`] });

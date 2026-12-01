@@ -9,7 +9,7 @@ import { usePublisher, readFiles, recordId, repoLink, repoHref, readRepoPage, re
 import { Fields } from './RepoPage';
 import { ensureSigner } from './signer';
 import { pay402 } from './x402';
-import { useApi, useApps, useRates, TopUp, RatesNote, NewAppDialog, AppLinks, appTitle, followSummary, localHeaders } from './Apps';
+import { useApi, useApps, useRates, TopUp, RatesNote, NewAppDialog, AppLinks, appTitle, followSummary, localHeaders, AccessField, priceOf, pricesOf, priceError } from './Apps';
 
 // #/account: one screen. Your app (made at sign-in: worker/index.js POST /api/me/app) in one card with three tabs:
 // connect your agent, publish, consume. Then your data, your other apps, and your plan. Code and billing detail are
@@ -328,6 +328,12 @@ function YourApps({ wallet, repos, me, onChanged }) {
     try { await api('PATCH', `/api/apps/${name}`, { paused: false }); setResuming({ name: null, error: null }); changed(); }
     catch (e) { setResuming({ name: null, error: e.message }); }
   }
+  const [pricing, setPricing] = useState({ name: null, price: null, busy: false, error: null }); // name: the one being edited
+  async function savePrice() {
+    setPricing((p) => ({ ...p, busy: true, error: null }));
+    try { await api('PATCH', `/api/apps/${pricing.name}`, { prices: pricesOf(pricing.price) }); setPricing({ name: null, price: null, busy: false, error: null }); changed(); }
+    catch (e) { setPricing((p) => ({ ...p, busy: false, error: e.message })); }
+  }
   async function remove(name) {
     setRemoving({ name, busy: true, error: null });
     try { await api('DELETE', `/api/apps/${name}`); setRemoving({ name: null, busy: false, error: null }); changed(); }
@@ -366,6 +372,7 @@ function YourApps({ wallet, repos, me, onChanged }) {
             <span className={styles.cellName}>{appTitle(a)}</span>
             <span className={styles.controlNote}>
               {followSummary(a.config.follow, wallet)}
+              {priceOf(a) != null ? ` · $${priceOf(a)} a call` : ' · public'}
               {spend[a.name] ? ` · $${spend[a.name].toFixed(2)} this month` : ''}
               {a.config.paused ? (stopped.has(a.name) ? ' · paused: out of balance' : ' · paused') : ''}
             </span>
@@ -373,6 +380,9 @@ function YourApps({ wallet, repos, me, onChanged }) {
               <button className={styles.ghostBtnSm} type="button" disabled={resuming.name != null} onClick={() => resume(a.name)}>
                 {resuming.name === a.name ? 'Resuming…' : 'Resume'}
               </button>
+            )}
+            {pricing.name !== a.name && (
+              <button className={styles.ghostBtnSm} type="button" disabled={pricing.busy} onClick={() => setPricing({ name: a.name, price: priceOf(a), busy: false, error: null })}>Access</button>
             )}
             {removing.name !== a.name && (
               <button className={styles.ghostBtnSm} type="button" disabled={removing.busy} onClick={() => setRemoving({ name: a.name, busy: false, error: null })}>Remove</button>
@@ -386,6 +396,16 @@ function YourApps({ wallet, repos, me, onChanged }) {
             </div>
           )}
           {removing.name === a.name && removing.error && <p className={styles.formError} role="alert">{removing.error}</p>}
+          {pricing.name === a.name && (
+            <div className={styles.pricingEdit}>
+              <AccessField id={`access-${a.name}`} price={pricing.price} onChange={(price) => setPricing((p) => ({ ...p, price }))} rates={rates} disabled={pricing.busy} />
+              {pricing.error && <p className={styles.formError} role="alert">{pricing.error}</p>}
+              <div className={styles.btnRow}>
+                <button className={styles.primaryBtn} type="button" disabled={pricing.busy || priceError(pricing.price) != null || pricing.price === priceOf(a)} onClick={savePrice}>{pricing.busy ? 'Saving…' : 'Save'}</button>
+                <button className={styles.ghostBtnSm} type="button" disabled={pricing.busy} onClick={() => setPricing({ name: null, price: null, busy: false, error: null })}>Cancel</button>
+              </div>
+            </div>
+          )}
           <AppLinks app={a} />
         </div>
       ))}

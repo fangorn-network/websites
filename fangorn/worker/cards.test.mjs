@@ -27,6 +27,9 @@ assert.deepEqual(card.skills[0].tags, ['kelp', 'tides', 'reef']);
 const ext = card.capabilities.extensions.find((e) => e.uri === FANGORN_REPO_EXTENSION).params;
 assert.deepEqual(ext, { chainId: network.caip2, dataRegistry: network.dataRegistryContractAddress, publisher: ME.toLowerCase(), repo: 'kelp' });
 assert.equal(cardFor({ ...s, config: { ...s.config, instructions: 'Kelp forest surveys, by site and date.' } }, { site: SITE, network }).description, 'Kelp forest surveys, by site and date.');
+// a paid app's card says what it costs
+const priced = cardFor({ ...s, config: { ...s.config, instructions: 'Kelp.', x402: { payTo: A, routes: { 'GET /search': '$0.01', 'POST /mcp/*': { price: '$0.01' } } } } }, { site: SITE, network });
+assert.equal(priced.description, 'Kelp. Paid over x402 (USDC): GET /search $0.01, POST /mcp/* $0.01; connecting and listing tools are free.');
 // none for a personal app, an app on Base, or one without an owner
 assert.equal(cardFor({ ...s, name: 'u-abc-sepolia' }, { site: SITE, network }), null);
 assert.equal(cardFor({ ...s, config: { ...s.config, network: 'base' } }, { site: SITE, network }), null);

@@ -12,7 +12,8 @@ import { truncate } from './format';
 // publish" is one more, and rules for anyone's repos (every repo with a name, everything a publisher publishes, one
 // repo) are added by kind. From a repo's page, "Add to my app" offers that repo, its name from anyone, or its publisher.
 // The personal app is free. Every other app (up to 3) runs on a prepaid USDC balance and is billed by what it uses
-// (worker/billing.js): useTopUp adds to it, useRates says what an app costs.
+// (worker/billing.js): useTopUp adds to it, useRates says what an app costs. Any named app can be public or paid
+// (AccessField): paid charges per search, tool call or download over x402, and Fangorn's fee is split off on chain.
 
 const NET = 'baseSepolia';
 // A follow entry: publisher/repo, the publisher lowercased (as the pool matches them).
@@ -90,6 +91,93 @@ export function RatesNote({ rates }) {
   );
 }
 
+// Selling an app's reads (worker/apps.js prices): a paid app charges the same price for every search, MCP tool call and
+// full download (view.json), over x402, in USDC paid into its owner's split (worker/splits.js), which sends the owner
+// their share and Fangorn its fee on chain. Connecting an agent (MCP initialize, tools/list) stays free.
+export const PAID_ROUTES = ['GET /search', 'POST /mcp/*', 'GET /view.json'];
+/** A price per call (USD) → the prices /api/apps takes; none → {} (public). */
+export const pricesOf = (usd) => (usd ? Object.fromEntries(PAID_ROUTES.map((r) => [r, `$${Number(usd.toFixed(6))}`])) : {});
+/** An app's price per call (USD), or null when it's public. */
+export function priceOf(app) {
+  const p = app?.config?.x402?.routes?.['GET /search'];
+  const s = typeof p === 'object' ? p?.price : p;
+  return s ? Number(String(s).replace('$', '')) : null;
+}
+const PRICE_STEPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1];
+const CALL_STEPS = [10, 30, 100, 300, 1000, 3000, 10_000, 30_000, 100_000];
+const nearest = (steps, v) => steps.reduce((best, s, i) => (Math.abs(Math.log(s / v)) < Math.abs(Math.log(steps[best] / v)) ? i : best), 0);
+const usd = (n) => (n > 0 && n < 0.01 ? `$${n.toFixed(4).replace(/0+$/, '')}` : `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const MIN_PRICE = 0.001, MAX_PRICE = 100;
+export const priceError = (p) => (p == null || (p >= MIN_PRICE && p <= MAX_PRICE) ? null : `A price from $${MIN_PRICE} to $${MAX_PRICE} a call.`);
+
+/** What a paid app would earn: per 1,000 calls, and a month at a number of calls a day (a slider). */
+function Earnings({ price, setPrice, rates, disabled }) {
+  const [calls, setCalls] = useState(300);
+  const fee = (rates?.feeBps ?? 1000) / 10_000;
+  const month = calls * 30, gross = month * price;
+  const serving = rates ? (rates.per1kSearches * month) / 1000 : null;
+  return (
+    <div className={styles.earnings}>
+      <label className={styles.sliderRow}>
+        <span className={styles.controlNote}>Price</span>
+        <input type="range" min={0} max={PRICE_STEPS.length - 1} value={nearest(PRICE_STEPS, price)} disabled={disabled}
+          onChange={(e) => setPrice(PRICE_STEPS[Number(e.target.value)])} aria-label="Price per call" />
+        <span className={styles.sliderValue}>{usd(price)} a call</span>
+      </label>
+      <label className={styles.sliderRow}>
+        <span className={styles.controlNote}>Calls a day</span>
+        <input type="range" min={0} max={CALL_STEPS.length - 1} value={nearest(CALL_STEPS, calls)} disabled={disabled}
+          onChange={(e) => setCalls(CALL_STEPS[Number(e.target.value)])} aria-label="Calls a day" />
+        <span className={styles.sliderValue}>{calls.toLocaleString()}</span>
+      </label>
+      <p className={styles.controlNote}>
+        1,000 calls: {usd(price * 1000)} paid, {usd(price * 1000 * fee)} to Fangorn ({Math.round(fee * 100)}%), <b>{usd(price * 1000 * (1 - fee))} to you</b>.
+      </p>
+      <p className={styles.controlNote}>
+        A month at {calls.toLocaleString()} a day: <b>{usd(gross * (1 - fee))} to you</b>
+        {serving != null && <>, and serving them costs about {usd(serving)} from your app balance</>}.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Public or paid, and the price per call. `price`: USD or null (public); `onChange(price)`.
+ */
+export function AccessField({ price, onChange, rates, disabled, id = 'access' }) {
+  const [last, setLast] = useState(price ?? 0.01); // the price to come back to after switching to public and back
+  const paid = price != null;
+  const testnet = rates?.network === 'eip155:84532';
+  const set = (p) => { setLast(p); onChange(p); };
+  return (
+    <div className={styles.field}>
+      <div className={styles.fieldLabel}>Access</div>
+      <label className={styles.checkRow}>
+        <input type="radio" name={id} checked={!paid} onChange={() => onChange(null)} disabled={disabled} />
+        <span>Public <span className={styles.controlNote}>· anyone can search it and use its MCP server, free</span></span>
+      </label>
+      <label className={styles.checkRow}>
+        <input type="radio" name={id} checked={paid} onChange={() => onChange(last)} disabled={disabled} />
+        <span>Paid <span className={styles.controlNote}>· agents pay per search, tool call or download, in USDC</span></span>
+      </label>
+      {paid && <>
+        <div className={styles.inlineValue}>
+          <span className={styles.controlNote}>$</span>
+          <input className={`${styles.input} ${styles.priceInput}`} type="number" min={MIN_PRICE} max={MAX_PRICE} step="0.001" value={price}
+            disabled={disabled} aria-label="Price per call in USD" onChange={(e) => set(e.target.value === '' ? 0 : Number(e.target.value))} />
+          <span className={styles.controlNote}>a call</span>
+        </div>
+        {priceError(price) && <p className={styles.formError} role="alert">{priceError(price)}</p>}
+        <Earnings price={price || MIN_PRICE} setPrice={set} rates={rates} disabled={disabled} />
+        <p className={styles.controlNote}>
+          Paid{testnet ? ' in test USDC on Base Sepolia' : ' on Base'} into a split contract that sends you your share and
+          Fangorn its fee; Fangorn never holds your earnings. Your records stay public on Fangorn: what’s sold is this app’s search.
+        </p>
+      </>}
+    </div>
+  );
+}
+
 /** The signed-in wallet's USDC on the network payments are taken on (rates.network), in USD, or null while unknown. */
 function useWalletUsdc(network, refresh) {
   const { user } = useAuth();
@@ -158,7 +246,11 @@ export function useApps() {
     return () => { cancelled = true; };
   }, [api, tick]);
   const refresh = () => setTick((n) => n + 1);
-  const create = async ({ name, follow }) => { const made = await api('POST', '/api/apps', { name: slug(name), title: name.trim(), network: NET, follow }); refresh(); return made; };
+  const create = async ({ name, follow, price }) => {
+    const made = await api('POST', '/api/apps', { name: slug(name), title: name.trim(), network: NET, follow, ...(price && { prices: pricesOf(price) }) });
+    refresh();
+    return made;
+  };
   const addTo = async (app, entry) => {
     const follow = app.config.follow ?? [];
     if (follow.includes(entry)) return app;
@@ -243,6 +335,7 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
   const [picked, setPicked] = useState(() => new Set(extra ? [extra.entry] : []));
   const [state, setState] = useState({ busy: false, error: null, topUp: false });
   const [made, setMade] = useState(null);
+  const [price, setPrice] = useState(null); // null: public
   const rates = useRates();
 
   const everything = followOf(wallet, '*');
@@ -252,14 +345,14 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
   ];
   const ruled = [...picked].filter((e) => !options.some((o) => o.entry === e));
   const toggle = (entry) => setPicked((s) => { const n = new Set(s); if (n.has(entry)) n.delete(entry); else n.add(entry); return n; });
-  const ready = slug(name).length >= 2 && picked.size > 0 && !state.busy;
+  const ready = slug(name).length >= 2 && picked.size > 0 && !state.busy && !priceError(price);
 
   async function go(e) {
     e?.preventDefault();
     if (!ready) return;
     setState({ busy: true, error: null, topUp: false });
     try {
-      const app = await create({ name, follow: [...picked] });
+      const app = await create({ name, follow: [...picked], price });
       setMade(app);
       setState({ busy: false, error: null, topUp: false });
       onCreated?.(app);
@@ -317,9 +410,10 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
             <RuleBuilder taken={picked} disabled={state.busy} onAdd={(r) => setPicked((s) => new Set(s).add(r))} />
             <p className={styles.controlNote}>Find repos on <a className={styles.resLink} href="#/explore">Explore</a>; each one’s page has “Add to my app”.</p>
           </div>
+          <AccessField price={price} onChange={setPrice} rates={rates} disabled={state.busy} />
           <div className={styles.field}>
-            <div className={styles.fieldLabel}>Cost</div>
-            <p className={styles.colText}>Your personal app is free. This one runs on your balance.</p>
+            <div className={styles.fieldLabel}>Running it</div>
+            <p className={styles.colText}>Your personal app is free. This one runs on your balance{price ? ', paid or not' : ''}.</p>
             <RatesNote rates={rates} />
           </div>
         </form>
