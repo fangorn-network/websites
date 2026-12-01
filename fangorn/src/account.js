@@ -1,30 +1,22 @@
-// The account hub's data: a publisher's repos, whether Fangorn lists them, what
-// they've earned, and publishing a file as a repo from the browser.
+// The account hub's data: a publisher's repos, whether Fangorn lists them, and publishing
+// a file as a repo from the browser.
 //
 // A publisher is a wallet, the same one in the browser and in the CLI (the user
 // exports the Privy key into `fangorn init`).
 import { useCallback, useEffect, useState } from 'react';
-import { createWalletClient, formatLog, http, numberToHex, pad, parseAbi, parseAbiItem, parseEventLogs, parseUnits, toEventSelector } from 'viem';
+import { createWalletClient, formatLog, http, numberToHex, pad, parseEventLogs, toEventSelector } from 'viem';
 import { getLogsInWindows } from '@fangorn-network/sdk/lib/contracts/logs.js';
-import { repoId, UPDATED_V0 } from '@fangorn-network/sdk/lib/contracts/data-registry/index.js';
+import { UPDATED_V0 } from '@fangorn-network/sdk/lib/contracts/data-registry/index.js';
 import { DATA_REGISTRY_ABI } from '@fangorn-network/sdk/lib/contracts/data-registry/abi.js';
-import { recordKey, subjectOf } from '@fangorn-network/sdk/lib/contracts/settlement-registry/index.js';
-import { NETWORK, NETWORKS, DEFAULT_NET, isNet, sells, clientOf, publicClient, walletClientFor } from './fangorn.js';
-import { useAuth } from './authContext.js';
+import { NETWORK, NETWORKS, DEFAULT_NET, isNet, clientOf } from './fangorn.js';
 
 /** Where people find everything published: this site's registry page (worker/registry.js behind it). */
 export const EXPLORE_URL = '#/explore';
-
-/** Days a record's signed terms stay buyable (the CLI's default). */
-const TERMS_DAYS = 365;
-/** Fangorn's key server: a buyer's key comes from here once their purchase settles. */
-const KEY_SERVER = 'https://keys-test.fangorn.network';
 
 // Both versions of the DataRegistry's Updated event: it was upgraded in place, so entries from
 // before the upgrade carry the old one (no index or timestamp).
 const UPDATED = [UPDATED_V0, DATA_REGISTRY_ABI.find((i) => i.type === 'event' && i.name === 'Updated')];
 const UPDATED_TOPICS = UPDATED.map((e) => toEventSelector(e));
-const REGISTERED = parseAbiItem('event Registered(bytes32 indexed subject, address indexed publisher, address indexed referrer, uint256 commitment, uint256 price, uint256 referrer_cut)');
 
 // Log scans resume where the last one stopped. Each browser keeps the logs a scan found and the
 // block it reached, so a reload asks the chain only for the blocks since: a scan from a deploy block
@@ -112,69 +104,11 @@ export async function readRepos(publisher, nets = Object.keys(NETWORKS)) {
   return found.flat().sort((a, b) => b.updated - a.updated);
 }
 
-/**
- * Sales of the publisher's records: { total, sales }, total in USDC base units, net of
- * the referrer's cut. Every purchase registers a buyer in the SettlementRegistry,
- * which pays the publisher in the same tx, so its log is the ledger.
- */
-export function sumSales(logs) {
-  return { total: logs.reduce((s, l) => s + l.args.price - l.args.referrer_cut, 0n), sales: logs.filter((l) => l.args.price > 0n).length };
-}
-
 /** Base (both chains) makes a block every 0.2s, so a block's time is the head's less 0.2s a block. */
 // ponytail: an estimate, right for every block since the registries were deployed; read block timestamps if the rate changes again.
 const BLOCK_SECONDS = 0.2;
-const WEEK = 7 * 86400;
 /** A block's unix time, from the chain head: { number, timestamp } as viem's getBlock gives them. */
 export const blockTime = (head, block) => Math.round(Number(head.timestamp) - Number(head.number - block) * BLOCK_SECONDS);
-
-/**
- * A publisher's sale logs → { total, sales, weekly }: weekly is net earnings over the last
- * `weeks` weeks, oldest first. Pure, so the self-check drives it.
- */
-export function salesStats(logs, head, weeks = 12) {
-  // Plain numbers (USDC base units, well inside 2^53), not bigints: React's dev build JSON-stringifies
-  // an array of primitives it finds in props to log renders, throws on a bigint, and wedges itself.
-  const weekly = Array(weeks).fill(0);
-  for (const l of logs) {
-    const ago = Math.floor((Number(head.timestamp) - blockTime(head, l.blockNumber)) / WEEK);
-    if (ago < weeks) weekly[weeks - 1 - ago] += Number(l.args.price - l.args.referrer_cut);
-  }
-  return { ...sumSales(logs), weekly };
-}
-
-export async function readEarnings(publisher) {
-  const [logs, head] = await Promise.all([scan(NETWORK.settlementRegistryContractAddress, REGISTERED, { publisher }), publicClient.getBlock()]);
-  return salesStats(logs, head);
-}
-
-const GROUPS = parseAbi([
-  'function groupOf(bytes32 subject) view returns (uint256)',
-  'function semaphore() view returns (address)',
-  'function getMerkleTreeSize(uint256 groupId) view returns (uint256)',
-]);
-let semaphore = null;
-
-/**
- * How many wallets bought each of `ids` in `repo`: Map id → count. A subject's buyers are its
- * Semaphore group, so the count is the group's size: two reads a record, batched into one call.
- * A record nobody has bought has no group yet (groupOf reverts): 0.
- */
-export async function readBuyers(publisher, repo, ids) {
-  const registry = NETWORK.settlementRegistryContractAddress;
-  semaphore ??= publicClient.readContract({ address: registry, abi: GROUPS, functionName: 'semaphore' })
-    .catch((err) => { semaphore = null; throw err; });
-  const [sem, rid] = [await semaphore, repoId(repo)];
-  const counts = await Promise.all(ids.map(async (id) => {
-    const group = await publicClient.readContract({ address: registry, abi: GROUPS, functionName: 'groupOf', args: [subjectOf(publisher, rid, recordKey(id))] })
-      .catch(() => null);
-    return group == null ? 0 : Number(await publicClient.readContract({ address: sem, abi: GROUPS, functionName: 'getMerkleTreeSize', args: [group] }));
-  }));
-  return new Map(ids.map((id, i) => [id, counts[i]]));
-}
-
-/** What a record's sale pays its publisher: the price less the referrer's share. */
-export const netPrice = (r) => (r.price == null ? 0n : r.price - (r.price * BigInt(r.shareBps)) / 10_000n);
 
 
 /**
@@ -182,8 +116,9 @@ export const netPrice = (r) => (r.price == null ? 0n : r.price - (r.price * BigI
  * { name, description, publisher, repo, card, updated }. `q` ranks by meaning; `publisher` narrows.
  * Empty when it doesn't answer.
  */
-export async function readListings({ q, publisher, k = 100 } = {}) {
+export async function readListings({ q, publisher, k = 100, requireResponse = false } = {}) {
   const out = await registry({ k: String(k), ...(q ? { q } : {}), ...(publisher ? { publisher } : {}) });
+  if (requireResponse && !Array.isArray(out?.repos)) throw new Error('Explore index unavailable.');
   return new Map((out?.repos ?? []).map((r) => [`${r.publisher}/${r.repo}`, listingOf(r)]));
 }
 
@@ -228,22 +163,12 @@ export function parseRepoHash(hash) {
   return { net, publisher: parts[0] ?? '', repo: decodeURIComponent(parts.slice(1).join('/')) };
 }
 
-/**
- * A stored record as its page shows it: { id, title, fields, sealed, price }. `fields` are
- * the public payload fields, `sealed` the names of the paid ones, `price` USDC base units
- * (null when free). Pure, so the self-check drives it.
- */
+/** A stored record as its page shows it: { id, title, type, fields }. Pure, so the self-check drives it. */
 export function toListing({ id, type, payload }) {
-  const fields = {}, sealed = [];
-  for (const [k, v] of Object.entries(payload)) {
-    if (k === '@terms') continue;
-    if (v && typeof v === 'object' && v['@type'] === 'handle') sealed.push(k);
-    else fields[k] = v;
-  }
-  const { price, shareBps = 0 } = payload['@terms']?.terms ?? {};
+  const fields = { ...payload };
   const title = [fields.title, fields.name].find((t) => typeof t === 'string' && t) ?? id;
   const kind = typeof fields.mime === 'string' ? fields.mime : type ?? 'record';
-  return { id, title, type: kind, fields, sealed, price: /^\d+$/.test(String(price ?? '')) ? BigInt(price) : null, shareBps: Number(shareBps) || 0 };
+  return { id, title, type: kind, fields };
 }
 
 /** A repo's records as listings, less its own (`@card`, `@deposit/…`). Null tip: no such repo. */
@@ -331,13 +256,13 @@ export function parseRecords(text, filename = '') {
 
 /** Files that read as rows: each row is its own record. Anything else is one record per file. */
 const TABULAR = /\.(csv|json|jsonl|ndjson)$/i;
-/** ponytail: a file is read whole into memory (a paid one as base64 too). Stream past this. */
-export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+/** ponytail: a file is read whole into memory. Stream past this. */
+export const MAX_FILE_BYTES = 5 * 1024 * 1024; // the relay's limit (westmarch MAX_FILE)
 
 /**
  * Picked files → { records, columns }. A CSV or JSON file of rows becomes one record a row;
  * any other file (or one that doesn't parse as rows) one record of
- * { title, mime, size, file }, `file` holding the File until publishRecords uploads it.
+ * { title, mime, size, file }, `file` holding the File until relayPublish uploads it.
  * With several files, row ids are prefixed by their file's name so they can't collide.
  */
 export async function readFiles(files) {
@@ -355,14 +280,6 @@ export async function readFiles(files) {
   if (ids.size !== records.length) throw new Error('Two files share a name (spaces and accents count as dashes). Rename one.');
   const columns = [...new Set(records.flatMap((r) => Object.keys(r.payload)))].filter((c) => c !== 'id');
   return { records, columns };
-}
-
-/** A file as a data: URL, which survives being sealed as JSON and opens as the file. */
-export async function toDataUrl(blob) {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:${blob.type || 'application/octet-stream'};base64,${btoa(bin)}`;
 }
 
 // ── Publishing ──────────────────────────────────────────────────────────────
@@ -385,72 +302,57 @@ export function cardFor({ publisher, repo, description }) {
   };
 }
 
+// The relay (westmarch's publisher) takes one file per call, up to 5 MB, and up to 500 records in a commit.
+export const RELAY_ROWS = 500;
+
+const base64Of = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+/** A publish past the free plan: the page offers the upgrade. */
+export class PlanUsedError extends Error {}
+
 /**
- * Publish `records` into `repo` (made if new) as `walletClient`'s account, sealing the
- * `paid` columns at `price` USDC a record. `onStep` hears each stage. Each sealed value
- * is its own upload and each paid record its own signed terms: the wallet signs for each.
- * With a `description`, the repo's card goes in the same commit: its JSON to storage, and
- * the `@card` record pointing at it. No extra transaction.
+ * Publish `records` into `repo` (made if new) through fangorn.network's relay (/api/publish, worker/gateway.js), as
+ * the signed-in person: their wallet signs, Fangorn pays the gas, their personal app indexes it. Metered against their
+ * plan. Each file is its own call (its bytes become payload.src); rows go RELAY_ROWS at a time. → { count }
  */
-export async function publishRecords(walletClient, { repo, records, paid = [], price, description }, onStep = () => {}) {
-  // The SDK root pulls the graph engine and ZK WASM: load it on the first publish only.
-  const [{ Fangorn }, { sealRecords }] = await Promise.all([
-    import('@fangorn-network/sdk/lib/fangorn.js'),
-    import('@fangorn-network/sdk/lib/cli/sell.js'),
-  ]);
-  const fangorn = Fangorn.create({ walletClient, config: NETWORK, storage: { signedUrl: {} } });
-  // Files: a paid one goes in as a data: URL and is sealed with the rest; a free one is
-  // pinned as itself and the record links to it.
-  let out = [];
-  for (const r of records) {
-    const payload = { ...r.payload };
-    for (const [k, v] of Object.entries(payload)) {
-      if (!(v instanceof Blob)) continue;
-      if (paid.includes(k)) payload[k] = await toDataUrl(v);
-      else {
-        onStep(`Uploading ${v.name ?? r.id}…`);
-        payload[k] = `${NETWORK.ipfsGateway}/ipfs/${await fangorn.getStorage().putFile(new Uint8Array(await v.arrayBuffer()), v.name ?? r.id)}`;
-      }
-    }
-    out.push({ ...r, payload });
-  }
-  let cardRecord = null;
-  if (description?.trim()) {
-    onStep('Uploading the description…');
-    const card = cardFor({ publisher: fangorn.getAddress(), repo, description: description.trim() });
-    const cid = await fangorn.getStorage().putFile(new TextEncoder().encode(JSON.stringify(card)), `${repo}.card.json`);
-    cardRecord = { id: '@card', type: 'card', payload: { url: `${NETWORK.ipfsGateway}/ipfs/${cid}` } };
-  }
-  // After the uploads: a file the storage refuses mustn't leave an empty repo on chain.
-  onStep('Creating the repo on chain…');
-  await fangorn.initRepo(repo);
-  if (paid.length) {
-    onStep(`Sealing ${paid.join(', ')} in ${records.length} records…`);
-    out = await sealRecords(fangorn, repo, out, {
-      fields: paid,
-      price: parseUnits(String(price), 6),
-      shareBps: 0, // no referrer cut: the publisher gets the whole price
-      deadline: BigInt(Math.floor(Date.now() / 1000) + TERMS_DAYS * 86400),
-      keyServer: KEY_SERVER,
+export async function relayPublish(getAccessToken, { repo, records }, onStep = () => {}, extraHeaders = {}) {
+  const send = async (body) => {
+    const res = await fetch('/api/publish', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${await getAccessToken()}`, ...extraHeaders },
+      body: JSON.stringify(body),
     });
+    const out = await res.json().catch(() => ({}));
+    if (res.status === 402) throw new PlanUsedError("This month's free publishes are used up. Upgrade to keep publishing.");
+    if (!res.ok) throw new Error(out.error || `Publishing failed (${res.status}).`);
+    return out;
+  };
+  const files = records.filter((r) => r.type === 'file'), rows = records.filter((r) => r.type !== 'file');
+  let done = 0;
+  for (const r of files) {
+    onStep(`Uploading ${r.payload.title} (${++done} of ${files.length})…`);
+    const { file, ...payload } = r.payload;
+    await send({ repo, record: { ...r, payload }, file: { base64: await base64Of(file), mime: payload.mime } });
   }
-  if (cardRecord) out.push(cardRecord); // after sealing: the card is never sold
-  onStep('Committing the records on chain…');
-  const { txHash } = await fangorn.uploadBatch(repo, out);
-  return { txHash };
+  for (let i = 0; i < rows.length; i += RELAY_ROWS) {
+    onStep(`Publishing rows ${i + 1}–${Math.min(i + RELAY_ROWS, rows.length)} of ${rows.length}…`);
+    await send({ repo, records: rows.slice(i, i + RELAY_ROWS) });
+  }
+  return { count: records.length };
 }
 
 /**
- * The publisher's repos on `net`, earnings and Fangorn's listing of them, plus `publish`.
+ * The publisher's repos on `net` and Fangorn's listing of them.
  * `repos` is null while loading: [{ repo, net, updated, listing }], listing null until Fangorn
  * lists it (a minute or two), undefined on a network Fangorn doesn't index yet (mainnet).
- * `earnings` is { total, sales }, null loading, { error } failed, and stays null on a network
- * that sells nothing. Publishing is testnet only.
  */
 export function usePublisher(address, net = DEFAULT_NET) {
-  const { wallet } = useAuth();
   const [repos, setRepos] = useState(null);
-  const [earnings, setEarnings] = useState(null);
   const [error, setError] = useState(null);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => { listings = null; setTick((n) => n + 1); }, []);
@@ -480,18 +382,8 @@ export function usePublisher(address, net = DEFAULT_NET) {
         lookupApps(rs);
       })
       .catch((err) => { if (!cancelled) { setError(err.shortMessage ?? err.message); setRepos((cur) => cur ?? []); } });
-    if (sells(net)) readEarnings(address)
-      .then((e) => !cancelled && setEarnings(e))
-      .catch((err) => { console.warn('Earnings lookup failed:', err); if (!cancelled) setEarnings({ error: true }); });
     return () => { cancelled = true; };
   }, [address, net, tick]);
 
-  const publish = useCallback(async (job, onStep) => {
-    if (!wallet || !address) throw new Error('Connect a wallet first.');
-    const out = await publishRecords(await walletClientFor(wallet, address), job, onStep);
-    refresh();
-    return out;
-  }, [wallet, address, refresh]);
-
-  return { repos, earnings, error, publish, refresh };
+  return { repos, error, refresh };
 }

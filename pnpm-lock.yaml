@@ -60,20 +60,29 @@ importers:
   fangorn:
     dependencies:
       '@fangorn-network/sdk':
-        specifier: ^0.2.1
-        version: 0.2.1(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76)
+        specifier: ^0.2.4
+        version: 0.2.4(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76)
       '@fangorn-network/westmarch':
-        specifier: ^0.1.1
-        version: 0.1.3(@fangorn-network/sdk@0.2.1(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76))(@noble/curves@1.9.7)(@semaphore-protocol/core@4.14.5(@types/snarkjs@0.7.9)(bufferutil@4.1.0)(commander@15.0.0)(utf-8-validate@5.0.10))(viem@2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76))
+        specifier: 0.1.3
+        version: 0.1.3(@fangorn-network/sdk@0.2.4(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76))(@noble/curves@1.9.7)(@semaphore-protocol/core@4.14.5(@types/snarkjs@0.7.9)(bufferutil@4.1.0)(commander@15.0.0)(utf-8-validate@5.0.10))(viem@2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76))
       '@privy-io/node':
         specifier: ^0.39.0
-        version: 0.39.0(@solana/kit@5.5.1(bufferutil@4.1.0)(utf-8-validate@5.0.10))(viem@2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76))
+        version: 0.39.0(@solana/kit@5.5.1(bufferutil@4.1.0)(utf-8-validate@5.0.10))(@x402/core@2.32.0)(@x402/evm@2.32.0(bufferutil@4.1.0)(utf-8-validate@5.0.10))(viem@2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76))
       '@privy-io/react-auth':
         specifier: ^3.33.1
         version: 3.33.1(@solana-program/system@0.10.0(@solana/kit@5.5.1(bufferutil@4.1.0)(utf-8-validate@5.0.10)))(@solana-program/token@0.9.0(@solana/kit@5.5.1(bufferutil@4.1.0)(utf-8-validate@5.0.10)))(@solana/kit@5.5.1(bufferutil@4.1.0)(utf-8-validate@5.0.10))(@solana/sysvars@5.5.1)(@tanstack/query-core@5.101.2)(@tanstack/react-query@5.101.2(react@19.2.7))(@types/react@19.2.16)(bufferutil@4.1.0)(encoding@0.1.13)(react-dom@19.2.7(react@19.2.7))(react-native@0.86.0(@babel/core@7.29.7)(@types/react@19.2.16)(bufferutil@4.1.0)(react@19.2.7)(utf-8-validate@5.0.10))(react@19.2.7)(use-sync-external-store@1.4.0(react@19.2.7))(utf-8-validate@5.0.10)(zod@3.25.76)
       '@semaphore-protocol/core':
         specifier: ^4.14.5
         version: 4.14.5(@types/snarkjs@0.7.9)(bufferutil@4.1.0)(commander@15.0.0)(utf-8-validate@5.0.10)
+      '@stripe/stripe-js':
+        specifier: 10.4.0
+        version: 10.4.0
+      '@x402/core':
+        specifier: ^2.32.0
+        version: 2.32.0
+      '@x402/evm':
+        specifier: ^2.32.0
+        version: 2.32.0(bufferutil@4.1.0)(utf-8-validate@5.0.10)
       buffer:
         specifier: ^6.0.3
         version: 6.0.3
@@ -116,22 +125,6 @@ importers:
         version: 17.6.0
       vite:
         specifier: ^8.0.4
-        version: 8.0.16(@types/node@26.1.1)(jiti@1.21.7)(terser@5.51.2)(yaml@2.9.0)
-
-  sond3r:
-    dependencies:
-      react:
-        specifier: ^19.2.7
-        version: 19.2.7
-      react-dom:
-        specifier: ^19.2.7
-        version: 19.2.7(react@19.2.7)
-    devDependencies:
-      '@vitejs/plugin-react':
-        specifier: ^6.0.2
-        version: 6.0.2(vite@8.0.16(@types/node@26.1.1)(jiti@1.21.7)(terser@5.51.2)(yaml@2.9.0))
-      vite:
-        specifier: ^8.0.16
         version: 8.0.16(@types/node@26.1.1)(jiti@1.21.7)(terser@5.51.2)(yaml@2.9.0)
 
 packages:
@@ -1516,8 +1509,8 @@ packages:
   '@fangorn-network/markov@0.1.0':
     resolution: {integrity: sha512-iPnHHHXZ1d8PaE6dhhgkA4Fe4zdk0FJltGmjk5JyYi1CVBLRfaIpBFyaYs3P69mpn+Nz4Jf8Bv8b2lSJ00wKOg==}
 
-  '@fangorn-network/sdk@0.2.1':
-    resolution: {integrity: sha512-rZz34fq8OEMFD4SxMCTrNSiylcSgCt8JcTSJhKTdCIlPtlvG+PCBQODorFLmHhuqMgYG0hrli6RpbGyuMXJWjw==}
+  '@fangorn-network/sdk@0.2.4':
+    resolution: {integrity: sha512-IVRTxkgJwed0u4Ka9lhTMpQP3H410UvXwk/am5hm+roPZI11CgJtra39Jf/HwKcymkg71DXDFIGn3U5NBpDTcw==}
     engines: {node: '>=20.19.0'}
     hasBin: true
 
@@ -3014,6 +3007,10 @@ packages:
   '@stablelib/base64@1.0.1':
     resolution: {integrity: sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==}
 
+  '@stripe/stripe-js@10.4.0':
+    resolution: {integrity: sha512-ZGwmBIbKD9V8AA79nux7YxIrY+H3x3cOR60VYHTeBykJ5ZnNqFxhD+eNOg3t5Qz5QyB4Pfy6JnGaCmysYCD9IQ==}
+    engines: {node: '>=12.16'}
+
   '@svgr/babel-plugin-add-jsx-attribute@8.0.0':
     resolution: {integrity: sha512-b9MIk7yhdS1pMCZM8VeNfUlSKVRhsHZNMl5O9SfaX0l0t5wjdgu4IDzGB8bpnGBBOjGST3rRFVsaaEtI4W6f7g==}
     engines: {node: '>=14'}
@@ -3768,6 +3765,12 @@ packages:
 
   '@webassemblyjs/wast-printer@1.14.1':
     resolution: {integrity: sha512-kPSSXE6De1XOR820C90RIo2ogvZG+c3KiHzqUoO/F34Y2shGzesfqv7o57xrxovZJH/MetF5UjroJ/R/3isoiw==}
+
+  '@x402/core@2.32.0':
+    resolution: {integrity: sha512-HyS8vbaR3XP79EIATKGMt8eL0Ql46yrfVDrtv1Inmlx4qJl4NU61cJmTh/pSGOCJIeb7ETNhWR/GQ4XsWZcQIA==}
+
+  '@x402/evm@2.32.0':
+    resolution: {integrity: sha512-dgsBYsUGs2Qem2NVV5QkhpyWJ4dssigE4LJ662LKcN1+9PKxBbX2Q5l2dpzkmHmXXzUoyapG5yBkYhMkckRZ7Q==}
 
   '@xtuc/ieee754@1.2.0':
     resolution: {integrity: sha512-DX8nKgqcGwsc0eJSqYt5lwP4DH5FlHnmuWWBRy7X0NcaGR0ZtuyeESgMwTYVEtxmsNGY+qit4QYT/MIYTOTPeA==}
@@ -9496,6 +9499,9 @@ packages:
   zod@4.4.3:
     resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
   zustand@5.0.0:
     resolution: {integrity: sha512-LE+VcmbartOPM+auOjCCLQOsQ05zUTp8RkgwRzefUk+2jISdMMFnxvyTjA4YNWr5ZGXYbVsEMZosttuxUBkojQ==}
     engines: {node: '>=12.20.0'}
@@ -12301,7 +12307,7 @@ snapshots:
 
   '@fangorn-network/markov@0.1.0': {}
 
-  '@fangorn-network/sdk@0.2.1(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76)':
+  '@fangorn-network/sdk@0.2.4(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76)':
     dependencies:
       '@clack/prompts': 1.7.0
       '@ipld/car': 5.4.6
@@ -12326,10 +12332,10 @@ snapshots:
       - utf-8-validate
       - zod
 
-  '@fangorn-network/westmarch@0.1.3(@fangorn-network/sdk@0.2.1(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76))(@noble/curves@1.9.7)(@semaphore-protocol/core@4.14.5(@types/snarkjs@0.7.9)(bufferutil@4.1.0)(commander@15.0.0)(utf-8-validate@5.0.10))(viem@2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76))':
+  '@fangorn-network/westmarch@0.1.3(@fangorn-network/sdk@0.2.4(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76))(@noble/curves@1.9.7)(@semaphore-protocol/core@4.14.5(@types/snarkjs@0.7.9)(bufferutil@4.1.0)(commander@15.0.0)(utf-8-validate@5.0.10))(viem@2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76))':
     dependencies:
       '@fangorn-network/markov': 0.1.0
-      '@fangorn-network/sdk': 0.2.1(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76)
+      '@fangorn-network/sdk': 0.2.4(bufferutil@4.1.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(utf-8-validate@5.0.10)(zod@3.25.76)
       '@noble/curves': 1.9.7
       viem: 2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76)
     optionalDependencies:
@@ -13199,7 +13205,7 @@ snapshots:
     optionalDependencies:
       viem: 2.52.0(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76)
 
-  '@privy-io/node@0.39.0(@solana/kit@5.5.1(bufferutil@4.1.0)(utf-8-validate@5.0.10))(viem@2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76))':
+  '@privy-io/node@0.39.0(@solana/kit@5.5.1(bufferutil@4.1.0)(utf-8-validate@5.0.10))(@x402/core@2.32.0)(@x402/evm@2.32.0(bufferutil@4.1.0)(utf-8-validate@5.0.10))(viem@2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76))':
     dependencies:
       '@hpke/chacha20poly1305': 1.8.1
       '@hpke/core': 1.10.1
@@ -13212,6 +13218,8 @@ snapshots:
       svix: 1.99.1
     optionalDependencies:
       '@solana/kit': 5.5.1(bufferutil@4.1.0)(utf-8-validate@5.0.10)
+      '@x402/core': 2.32.0
+      '@x402/evm': 2.32.0(bufferutil@4.1.0)(utf-8-validate@5.0.10)
       viem: 2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@3.25.76)
 
   '@privy-io/popup@0.0.4': {}
@@ -14598,6 +14606,8 @@ snapshots:
       '@wallet-standard/features': 1.1.1
 
   '@stablelib/base64@1.0.1': {}
+
+  '@stripe/stripe-js@10.4.0': {}
 
   '@svgr/babel-plugin-add-jsx-attribute@8.0.0(@babel/core@7.29.7)':
     dependencies:
@@ -16276,6 +16286,21 @@ snapshots:
       '@webassemblyjs/ast': 1.14.1
       '@xtuc/long': 4.2.2
 
+  '@x402/core@2.32.0':
+    dependencies:
+      zod: 4.6.7
+
+  '@x402/evm@2.32.0(bufferutil@4.1.0)(utf-8-validate@5.0.10)':
+    dependencies:
+      '@x402/core': 2.32.0
+      viem: 2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@4.6.7)
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - bufferutil
+      - mppx
+      - typescript
+      - utf-8-validate
+
   '@xtuc/ieee754@1.2.0': {}
 
   '@xtuc/long@4.2.2': {}
@@ -16343,6 +16368,10 @@ snapshots:
     optionalDependencies:
       zod: 3.25.76
 
+  abitype@1.2.3(zod@4.6.7):
+    optionalDependencies:
+      zod: 4.6.7
+
   abitype@1.2.4(zod@3.22.4):
     optionalDependencies:
       zod: 3.22.4
@@ -16354,6 +16383,10 @@ snapshots:
   abitype@1.2.4(zod@4.4.3):
     optionalDependencies:
       zod: 4.4.3
+
+  abitype@1.2.4(zod@4.6.7):
+    optionalDependencies:
+      zod: 4.6.7
 
   abort-controller@3.0.0:
     dependencies:
@@ -20013,16 +20046,6 @@ snapshots:
       html-minifier-terser: 7.2.0
       postcss: 8.5.15
 
-  minimizer-webpack-plugin@5.14.0(@swc/core@1.16.21(@swc/helpers@0.5.23))(postcss@8.5.15)(webpack@5.112.2(@swc/core@1.16.21(@swc/helpers@0.5.23))(postcss@8.5.15)):
-    dependencies:
-      jest-worker: 27.5.1
-      schema-utils: 4.8.2(webpack@5.112.2(@swc/core@1.16.21(@swc/helpers@0.5.23))(postcss@8.5.15))
-      terser: 5.51.2
-      webpack: 5.112.2(@swc/core@1.16.21(@swc/helpers@0.5.23))(postcss@8.5.15)
-    optionalDependencies:
-      '@swc/core': 1.16.21(@swc/helpers@0.5.23)
-      postcss: 8.5.15
-
   mipd@0.0.7: {}
 
   mkdirp@1.0.4:
@@ -20260,6 +20283,19 @@ snapshots:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.2.4(zod@3.25.76)
+      eventemitter3: 5.0.1
+    transitivePeerDependencies:
+      - zod
+
+  ox@0.14.59(zod@4.6.7):
+    dependencies:
+      '@adraffy/ens-normalize': 1.11.1
+      '@noble/ciphers': 1.3.0
+      '@noble/curves': 1.9.1
+      '@noble/hashes': 1.8.0
+      '@scure/bip32': 1.7.0
+      '@scure/bip39': 1.6.0
+      abitype: 1.2.4(zod@4.6.7)
       eventemitter3: 5.0.1
     transitivePeerDependencies:
       - zod
@@ -22521,6 +22557,21 @@ snapshots:
       - utf-8-validate
       - zod
 
+  viem@2.57.16(bufferutil@4.1.0)(utf-8-validate@5.0.10)(zod@4.6.7):
+    dependencies:
+      '@noble/curves': 1.9.1
+      '@noble/hashes': 1.8.0
+      '@scure/bip32': 1.7.0
+      '@scure/bip39': 1.6.0
+      abitype: 1.2.3(zod@4.6.7)
+      isows: 1.0.7(ws@8.21.0(bufferutil@4.1.0)(utf-8-validate@5.0.10))
+      ox: 0.14.59(zod@4.6.7)
+      ws: 8.21.0(bufferutil@4.1.0)(utf-8-validate@5.0.10)
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+      - zod
+
   vite@8.0.16(@types/node@26.1.1)(jiti@1.21.7)(terser@5.51.2)(yaml@2.9.0):
     dependencies:
       lightningcss: 1.32.0
@@ -22788,7 +22839,7 @@ snapshots:
       events: 3.3.0
       graceful-fs: 4.2.11
       mime-db: 1.54.0
-      minimizer-webpack-plugin: 5.14.0(@swc/core@1.16.21(@swc/helpers@0.5.23))(postcss@8.5.15)(webpack@5.112.2(@swc/core@1.16.21(@swc/helpers@0.5.23))(postcss@8.5.15))
+      minimizer-webpack-plugin: 5.14.0(@swc/core@1.16.21(@swc/helpers@0.5.23))(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.15))(html-minifier-terser@7.2.0)(postcss@8.5.15)(webpack@5.112.2(@swc/core@1.16.21(@swc/helpers@0.5.23))(postcss@8.5.15))
       schema-utils: 4.8.2(webpack@5.112.2(@swc/core@1.16.21(@swc/helpers@0.5.23))(postcss@8.5.15))
       tapable: 2.3.3
       watchpack: 2.6.3
@@ -23045,6 +23096,8 @@ snapshots:
   zod@3.25.76: {}
 
   zod@4.4.3: {}
+
+  zod@4.6.7: {}
 
   zustand@5.0.0(@types/react@19.2.16)(react@19.2.7)(use-sync-external-store@1.4.0(react@19.2.7)):
     optionalDependencies:

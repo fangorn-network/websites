@@ -64,3 +64,32 @@ await assert.rejects(store.spend(streams, await store.of(streams), 21), /120 sig
 await store.spend(streams, await store.of(streams), 20);
 await assert.rejects(store.spend(streams, await store.of(streams)), /a day/);
 console.log('ok: grants');
+
+// Global and derived grants.
+{
+  const kv = (() => { const m = new Map(); return { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); }, m }; })();
+  const { grants: G, updateFor: U } = await import('./grants.js');
+  const store = G(kv), who = { address: '0xAbC0000000000000000000000000000000000001', wallet: 'w1', user: 'u1' };
+  const g1 = await store.issueGlobal(who), g2 = await store.issueGlobal(who);
+  assert.match(g2, /^fgn_g_/);
+  assert.equal(await store.of(g1), null); // the new one revokes the old
+  const global = await store.of(g2);
+  assert.equal(global.kind, 'global');
+  const msg = { publisher: who.address, repo: 'notes', epoch: '1', parent: '0x' + '0'.repeat(64), diff: '0x' + '1'.repeat(64), root: '0x' + '2'.repeat(64), car: '0x' };
+  assert.throws(() => U(global, msg, { chain: { id: 84532 }, dataRegistryContractAddress: '0x' + '3'.repeat(40) }), /signs nothing/);
+  const d = await store.derive(global, 'https://x.fangorn.network', ['notes'], 1);
+  const derived = await store.of(d);
+  assert.deepEqual([derived.kind, derived.repos, derived.perDay, derived.address], ['derived', ['notes'], 1, who.address]);
+  assert.ok(U(derived, msg, { chain: { id: 84532 }, dataRegistryContractAddress: '0x' + '3'.repeat(40) }));
+  await assert.rejects(store.derive(derived, 'x', ['notes'], 1), /only a Fangorn token/);
+  await store.spend(d, derived, 1);
+  await assert.rejects(store.spend(d, await store.of(d), 1), /1 signatures a day/);
+  // expired
+  const e = await store.derive(global, 'x', ['notes'], 1, -1);
+  assert.equal(await store.of(e), null);
+  await store.drop(d);
+  assert.equal(await store.of(d), null);
+  await store.revokeGlobal('u1');
+  assert.equal(await store.of(g2), null);
+  console.log('ok: global and derived grants');
+}

@@ -1,39 +1,55 @@
-# fangorn.network: the site (dist/) and its Worker (worker/: /api, and /mcp passed through to the registry app) ship as one Worker.
-name: Deploy site
+# fangorn.network: the site (dist/) and its Worker (worker/: /api, /mcp) ship as one Worker, deployed by ops
+# (fangorn-network/ops, infra/), which owns every environment's deploys.
+#
+# A merge to main (or a push to feat/global-publish, while it's under test) deploys this commit's site to staging
+# (staging.fangorn.network): this starts ops' "Deploy environment" workflow with env=staging, only=portal,
+# websites=<sha>, and waits for it, so this run fails when the staging deploy or its verify does. Production isn't deployed from here: ops promotes the commit staging verified
+# (ops infra/README.md, "Promoting").
+#
+# Needs the OPS_DISPATCH_TOKEN secret: a fine-grained token on fangorn-network/ops with Actions read and write.
+
+name: Deploy site to staging
 
 on:
   push:
-    branches: [main]
+    # feat/global-publish while it's tested on staging; drop it once merged.
+    branches: [main, feat/global-publish]
     paths: [fangorn/**, pnpm-lock.yaml, .github/workflows/deploy-site.yml]
   workflow_dispatch:
+    inputs:
+      only:
+        description: Parts of staging to deploy (portal = the site; pool,dedicated,portal = all of staging)
+        default: portal
 
 concurrency: deploy-site
 
+permissions:
+  contents: read
+
 jobs:
-  deploy:
+  staging:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.OPS_DISPATCH_TOKEN }}
+      OPS: fangorn-network/ops
+      SHA: ${{ github.sha }}
+      ONLY: ${{ inputs.only || 'portal' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter fangorn test
-      - run: pnpm --filter fangorn build
-        env:
-          # Baked into the client at build time. Set under Settings → Secrets and variables → Actions → Variables.
-          VITE_PRIVY_APP_ID: ${{ vars.VITE_PRIVY_APP_ID }}
-          VITE_ENABLE_ACCOUNT: ${{ vars.VITE_ENABLE_ACCOUNT }}
-          VITE_RPC_URL: ${{ vars.VITE_RPC_URL }}
-          VITE_LOG_WINDOW: ${{ vars.VITE_LOG_WINDOW }}
-          VITE_USDC_ADDRESS: ${{ vars.VITE_USDC_ADDRESS }}
-          VITE_FANGORN_SIGNER_ID: ${{ vars.VITE_FANGORN_SIGNER_ID }}
-          VITE_FANGORN_SIGNER_POLICY_ID: ${{ vars.VITE_FANGORN_SIGNER_POLICY_ID }}
-      # Not wrangler-action: its `npm i wrangler` rewrites pnpm's node_modules and drops workspace deps.
-      - working-directory: fangorn
-        run: npx -y wrangler@4 deploy
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Start the staging deploy in ops
+        run: |
+          set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "::error::OPS_DISPATCH_TOKEN isn't set (see the comment at the top of this workflow)"; exit 1; }
+          gh workflow run infra.yaml -R "$OPS" --ref main -f env=staging -f only="$ONLY" -f websites="$SHA"
+      - name: Wait for it
+        run: |
+          set -euo pipefail
+          # ops names each run "deploy staging (<only>) websites@<sha>", which is how this finds its own.
+          for _ in $(seq 30); do
+            id=$(gh run list -R "$OPS" --workflow infra.yaml --event workflow_dispatch --limit 20 --json databaseId,displayTitle \
+              --jq "map(select(.displayTitle | contains(\"websites@$SHA\"))) | .[0].databaseId // empty")
+            [ -n "$id" ] && break; sleep 5
+          done
+          [ -n "${id:-}" ] || { echo "::error::the ops run didn't appear"; exit 1; }
+          url="https://github.com/$OPS/actions/runs/$id"
+          echo "staging deploy: $url"; echo "### [staging deploy in ops]($url)" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$id" -R "$OPS" --exit-status --interval 20

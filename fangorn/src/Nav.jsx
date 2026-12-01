@@ -1,12 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import styles from './Nav.module.css';
 import { useAuth } from './authContext';
-import { NETWORKS, setNet, useNet } from './fangorn';
-import { parseRepoHash, repoHref } from './account';
 
 // Light/dark switch. The choice is saved; until one is made, index.html follows the system.
-function ThemeToggle() {
-  const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark');
+function ThemeToggle({ dark, setDark }) {
   function flip() {
     const theme = dark ? 'light' : 'dark';
     document.documentElement.dataset.theme = theme;
@@ -24,57 +21,70 @@ function ThemeToggle() {
   );
 }
 
-// Which network the whole site shows (fangorn.js useNet). A repo's page follows to the same repo
-// on the other network; one of your repos, opened, goes back to the list (it's on one network).
-function NetworkSwitch() {
-  const net = useNet();
-  function pick(next) {
-    const hash = location.hash;
-    setNet(next);
-    if (hash.startsWith('#/data/')) {
-      const { publisher, repo } = parseRepoHash(hash);
-      location.hash = repoHref(publisher, repo, next);
-    } else if (/^#\/account\/data\/./.test(hash)) location.hash = '#/account/data';
-  }
-  return (
-    <select className={styles.net} value={net} onChange={(e) => pick(e.target.value)} aria-label="Network">
-      {Object.entries(NETWORKS).map(([k, n]) => <option key={k} value={k}>{n.chain.testnet ? 'Testnet' : 'Mainnet'}</option>)}
-    </select>
-  );
+// On the landing page, glide to the section; elsewhere the hash takes you there (App.jsx).
+function toSection(event) {
+  const section = document.getElementById(event.currentTarget.hash.slice(1));
+  if (!section) return;
+  event.preventDefault();
+  const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  section.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
 }
 
-// The same on every screen: inline on wide ones, behind a menu button on narrow ones.
-// GitHub, Discord and Contact live in the footer.
-const LINKS = [
-  ['#/explore', 'Explore'],
-  ['https://docs.fangorn.network', 'Docs'],
-];
-
-export default function Nav() {
-  const { ready, authenticated, login, logout } = useAuth();
+export default function Nav({ page }) {
+  const { ready, configured, authenticated, login, logout } = useAuth();
   const [open, setOpen] = useState(false);
+  const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark');
+  const menu = useRef(null);
+  const toggle = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event) {
+      if (!menu.current?.contains(event.target)) setOpen(false);
+    }
+    function escape(event) {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      toggle.current?.focus();
+    }
+    const close = () => setOpen(false);
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    window.addEventListener('hashchange', close);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+      window.removeEventListener('hashchange', close);
+    };
+  }, [open]);
 
   return (
-    <nav className={styles.nav}>
+    <nav className={styles.nav} aria-label="Main">
       <a href="#" className={styles.logo}>Fangorn</a>
-      <div className={open ? `${styles.links} ${styles.open}` : styles.links} onClick={() => setOpen(false)}>
-        {LINKS.map(([href, label]) => <a key={href} href={href} className={styles.link}>{label}</a>)}
-        {authenticated && <button type="button" className={`${styles.link} ${styles.menuOnly}`} onClick={logout}>Log out</button>}
-      </div>
+      <a href="#/explore" className={styles.link} aria-current={page === 'explore' ? 'page' : undefined}>Explore</a>
+      <a href="#pricing" className={`${styles.link} ${styles.docs}`} onClick={toSection}>Pricing</a>
+      <a href="https://docs.fangorn.network" className={`${styles.link} ${styles.docs}`}>Docs</a>
       <div className={styles.right}>
-        <NetworkSwitch />
-        <ThemeToggle />
+        <div className={styles.desktopTools}><ThemeToggle dark={dark} setDark={setDark} /></div>
         {authenticated ? (
-          <>
-            <button className={styles.ghostBtn} onClick={logout}>Log out</button>
-            <a href="#/account" className={styles.btn}>Account</a>
-          </>
+          <a href="#/account" className={styles.btn} aria-current={page === 'account' ? 'page' : undefined}>Account</a>
         ) : (
-          <button className={styles.btn} onClick={login} disabled={!ready}>Log in</button>
+          <button className={styles.btn} onClick={login} disabled={!ready || !configured} type="button">Sign in</button>
         )}
-        <button className={styles.menu} type="button" aria-expanded={open} aria-label="Menu" onClick={() => setOpen(!open)}>
-          <svg viewBox="0 0 24 24" aria-hidden="true">{open ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}</svg>
-        </button>
+        <div ref={menu} className={authenticated ? styles.menuWrap : `${styles.menuWrap} ${styles.mobileOnly}`}>
+          <button ref={toggle} className={styles.menu} type="button" aria-expanded={open} aria-controls="site-options"
+            aria-label={open ? 'Close site options' : 'Site options'} onClick={() => setOpen(!open)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">{open ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}</svg>
+          </button>
+          <div className={styles.menuPanel} id="site-options" hidden={!open}>
+            <div className={styles.menuTools}>
+              <a href="#pricing" className={styles.link} onClick={(e) => { setOpen(false); toSection(e); }}>Pricing</a>
+              <a href="https://docs.fangorn.network" className={styles.link}>Docs</a>
+              <ThemeToggle dark={dark} setDark={setDark} />
+            </div>
+            {authenticated && <button type="button" className={styles.link} onClick={() => { setOpen(false); logout(); }}>Sign out</button>}
+          </div>
+        </div>
       </div>
     </nav>
   );

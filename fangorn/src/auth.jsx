@@ -28,9 +28,8 @@ export function PrivyAuthBridge({ children }) {
   // on load isn't a login (wasAlreadyAuthenticated), so a refresh stays put.
   const { login } = useLogin({
     onComplete: ({ wasAlreadyAuthenticated }) => {
-      // Except on a repo's page: someone logging in to buy stays with what they're buying.
-      // So does someone connecting an app.
-      if (!wasAlreadyAuthenticated && !location.hash.startsWith('#/data/') && !location.hash.startsWith('#/connect')) location.hash = '#/account';
+      // Keep the requested account page, public repository, or app connection after sign-in.
+      if (!wasAlreadyAuthenticated && !['#/account', '#/data/', '#/connect'].some((p) => location.hash.startsWith(p))) location.hash = '#/account';
     },
   });
   const { fundWallet } = useFundWallet();
