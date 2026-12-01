@@ -13,7 +13,12 @@
 //   DELETE /api/tokens                   Authorization: <Privy access token>  → {}
 //   GET    /api/me                       Fangorn token or Privy  → { address, plan, paidThrough, usage, limits, apps }
 //   POST   /api/publish (also /publish)  Fangorn token  → into the caller's repos, wherever they're hosted (worker/gateway.js)
-//   POST   /api/plan  { months }         Fangorn token or Privy  [PAYMENT-SIGNATURE]  → the pro plan, paid over x402
+//   POST   /api/plan  { months }         Fangorn token or Privy  [PAYMENT-SIGNATURE]  → the pro plan, paid over x402 (not offered)
+//   POST   /api/balance { usd }          Fangorn token or Privy  [PAYMENT-SIGNATURE]  → { balance }: a top-up for apps, over x402
+//   GET    /api/rates                    → what an app costs to run (worker/billing.js), for the page
+//
+// Every BILL_EVERY (the cron in wrangler.jsonc) apps besides personal ones are billed by use against their owners'
+// balances, and paused at $0 (worker/billing.js). BILLING_MARKUP overrides the markup over Cloudflare's prices.
 //   /api/apps …                          Fangorn token or Privy: their apps in the pool (worker/apps.js)
 //   /apps/<name>/…                       a pooled app's own routes (/mcp, /search, /api.json…), for apps without a hostname
 //
@@ -45,6 +50,7 @@ import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy
 import { apps, route as appsRoute } from './apps.js';
 import { publish, receiptOf, personalName, personalConfig, ensurePersonal } from './gateway.js';
 import { meter, PLANS, MAX_MONTHS, usd } from './meter.js';
+import { billAll, ratesOf, MARKUP, MIN_BALANCE, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS } from './billing.js';
 import { poolOf } from './pool.js';
 import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
 import { splits, FEE_BPS } from './splits.js';
@@ -73,6 +79,11 @@ export class Meter extends DurableObject {
   landed() { return this.m.landed(); }
   paid(p) { return this.m.paid(p); }
   subscribe(p) { return this.m.subscribe(p); }
+  topUp(p) { return this.m.topUp(p); }
+  balance() { return this.m.balance(); }
+  billApp(name, usage, o) { return this.m.billApp(name, usage, o); }
+  stopped(name, on) { return this.m.stopped(name, on); }
+  forget(name) { return this.m.forget(name); }
 }
 
 function privyOf(env) {
@@ -153,6 +164,7 @@ const meterOf = (env) => (address) => {
   return {
     state: () => stub.state({ comp }), reserve: (n) => stub.reserve(n, { comp }),
     release: (n) => stub.release(n), landed: () => stub.landed(), paid: (p) => stub.paid(p), subscribe: (p) => stub.subscribe(p),
+    topUp: (p) => stub.topUp(p), balance: () => stub.balance(), billApp: (n, u, o) => stub.billApp(n, u, o), stopped: (n, on) => stub.stopped(n, on), forget: (n) => stub.forget(n),
   };
 };
 // A real pool (POOL + POOL_ADMIN_TOKEN) wins, also locally (`pnpm run local:pool`); LOCAL_MOCKS without one is the mock.
@@ -190,16 +202,63 @@ const appsOf = (env, site) => {
       return made.payToFor(owner);
     },
     x402: pay, chain: chain(), site,
-    // FREE_APPS: named apps on the free plan (default 0: Pro only). For testing on staging without paying.
-    ...(env.FREE_APPS != null && { appsPerPlan: { free: Number(env.FREE_APPS) } }),
+    balance: (address) => meterOf(env)(address).balance(),
+    billNow: (owner, name) => billOne(env, owner, name),
+    // FREE_APPS=1: apps without a balance. For testing on staging without paying; never production.
+    freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production',
   });
 };
+
+const markupOf = (env) => (env.BILLING_MARKUP != null ? Number(env.BILLING_MARKUP) : MARKUP);
+
+/** One app's bill now (before it's removed): its usage since the last look, then forgotten. */
+async function billOne(env, owner, name) {
+  const pool = poolFrom(env), s = await pool.get(name, owner);
+  const m = meterOf(env)(owner);
+  if (s?.usage) await m.billApp(name, s.usage, { markup: markupOf(env) });
+  await m.forget(name);
+}
+
+/** The cron: every app billed, those at $0 paused (worker/billing.js). */
+async function billing(env) {
+  if (!env.POOL || !env.POOL_ADMIN_TOKEN) return [];
+  const out = await billAll({ pool: poolFrom(env), meterOf: meterOf(env), markup: markupOf(env), log: (m) => console.error(m) });
+  for (const r of out.filter((r) => r.paused)) console.log(`billing: paused ${r.name} (${r.owner}): balance $${r.balance}`);
+  return out;
+}
+
+/** POST /api/balance { usd }: a top-up, paid over x402; apps paused for want of balance resume. */
+async function topUp(req, env, address, body, site) {
+  const amount = Number(body.usd);
+  if (!Number.isFinite(amount) || amount < MIN_TOP_UP || amount > MAX_TOP_UP || Math.round(amount * 100) !== amount * 100) throw fail(400, `usd: $${MIN_TOP_UP} to $${MAX_TOP_UP}, in cents`);
+  if (!env.PAY_TO) throw fail(503, 'payments are not set up yet');
+  const wall = wallFor(env, 'POST /api/balance', 'Fangorn app balance');
+  const res = await wall.charge(req, usd(amount), async () => json({ usd: amount }), { body });
+  if (!res.ok) return withCors(res);
+  const receipt = receiptOf(res);
+  const m = meterOf(env)(address);
+  const { balance, stopped } = await m.topUp({ usd: amount, tx: receipt?.transaction ?? null, network: receipt?.network ?? null });
+  const resumed = [];
+  if (balance >= MIN_BALANCE && stopped.length) {
+    const pool = poolFrom(env);
+    for (const name of stopped) {
+      try { await pool.action(name, 'resume', address.toLowerCase()); resumed.push(name); } catch { /* removed meanwhile */ }
+      await m.stopped(name, false);
+    }
+  }
+  const out = json({ balance, paid: usd(amount), resumed, transaction: receipt?.transaction ?? null, account: `${site}/#/account` });
+  for (const [k, v] of res.headers) if (/^(x-)?payment-response$/i.test(k)) out.headers.set(k, v);
+  return out;
+}
 
 /** /api/me: who, their plan and usage, and their apps. */
 async function me(env, address, site) {
   const s = await meterOf(env)(address).state();
   const list = env.POOL || env.LOCAL_MOCKS ? await appsOf(env, site).list(address).catch(() => []) : [];
-  return { address, plan: s.plan, paidThrough: s.paidThrough, month: s.month, usage: s.used, limits: s.limits, payments: s.payments.slice(0, 10), apps: list, personal: personalName(address) };
+  return {
+    address, plan: s.plan, paidThrough: s.paidThrough, month: s.month, usage: s.used, limits: s.limits, payments: s.payments.slice(0, 10), apps: list, personal: personalName(address),
+    balance: s.balance, spend: s.spend, stopped: s.stopped,
+  };
 }
 
 /** POST /api/plan { months }: the pro plan, paid up front over x402. Recorded only once the payment settled. */
@@ -253,6 +312,8 @@ async function api(req, env, ctx, path) {
     catch (e) { if (e.status === 402) return json({ error: e.message, ...e.body }, 402); throw e; }
   }
   if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env), body);
+  if (path === '/api/balance' && req.method === 'POST') return topUp(req, env, await callerOf(req, env), body, new URL(req.url).origin);
+  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production' });
   if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin), req.method, path, await callerOf(req, env), body));
   if (path === '/api/grants') {
     const who = await walletOf(privyOf(env), bearer(req));
@@ -323,6 +384,7 @@ async function health(env) {
     configured: {
       privy: Boolean(env.PRIVY_APP_ID && env.PRIVY_APP_SECRET && env.PRIVY_PRIVATE_KEY), pool: Boolean(env.POOL && env.POOL_ADMIN_TOKEN),
       meter: Boolean(env.METER), grants: Boolean(env.GRANTS), splits: Boolean(env.SPLITS_KEY), payTo: Boolean(env.PAY_TO),
+      billing: { markup: markupOf(env), freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production' },
     },
   };
 }
@@ -361,4 +423,5 @@ export default {
       return await api(req, env, ctx, path);
     } catch (e) { return json({ error: e?.message ?? String(e), ...(e?.body && typeof e.body === 'object' ? e.body : {}) }, e?.status ?? 400); }
   },
+  async scheduled(_event, env, ctx) { ctx.waitUntil(billing(env)); },
 };

@@ -137,7 +137,7 @@ export default function Deploy() {
               <label htmlFor="d-follow">Repos it follows</label>
               <textarea id="d-follow" className={styles.input} rows={4} value={app.follow} onChange={setA('follow')}
                 placeholder={`${me ?? '0x…'}/kelp-surveys`} />
-              <span className={styles.hint}>One per line, as <code>publisher address/repo</code>. Any publisher's repos, not only yours.</span>
+              <span className={styles.hint}>One rule per line: <code>0x…/repo</code> (one repo), <code>0x…/*</code> (everything a publisher publishes), <code>repo</code> (every publisher's repo with that name), or a name ending in <code>*</code> for a prefix.</span>
             </div>
             <div className={styles.field}>
               <label htmlFor="d-instr">Instructions for agents <span className={styles.opt}>optional</span></label>

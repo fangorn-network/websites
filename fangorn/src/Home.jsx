@@ -8,7 +8,8 @@ import { truncate, explorer, formatBytes } from './format';
 import { usePublisher, readFiles, recordId, repoLink, repoHref, readRepoPage, relayPublish, PlanUsedError } from './account';
 import { Fields } from './RepoPage';
 import { ensureSigner } from './signer';
-import { useApi, useUpgrade, useApps, NewAppDialog, AppLinks, appTitle, localHeaders } from './Apps';
+import { pay402 } from './x402';
+import { useApi, useApps, useRates, TopUp, RatesNote, NewAppDialog, AppLinks, appTitle, followSummary, localHeaders } from './Apps';
 
 // #/account: one screen. Your app (made at sign-in: worker/index.js POST /api/me/app), the command that connects
 // your agent to it, how to use it from code instead (HTTP or the SDK), the data in it, and your plan. Everything else (wallet, CLI, token) is in Settings.
@@ -89,14 +90,16 @@ const AGENTS = [
   ['other', 'Other', (mcp, t) => [`Search   ${mcp}`, t && `Publish  ${SITE_MCP}\n         Authorization: Bearer ${t}`]],
 ];
 
-function AppCard({ app, error, onRetry }) {
+/**
+ * Their Fangorn token (fgn_g_…), for publishing from an agent or code: made on request, shown once (a new one replaces
+ * it). Shared by the agent card and the publishing card. → { token, make(), busy, error }
+ */
+function useToken() {
   const { signers } = useAuth();
   const api = useApi();
-  const [agent, setAgent] = useState('claude');
   const [token, setToken] = useState(null);
   const [state, setState] = useState({ busy: false, error: null });
-
-  async function allowPublish() {
+  async function make() {
     setState({ busy: true, error: null });
     try {
       await ensureSigner(signers);
@@ -104,6 +107,12 @@ function AppCard({ app, error, onRetry }) {
       setState({ busy: false, error: null });
     } catch (e) { setState({ busy: false, error: friendlyError(e) }); }
   }
+  return { token, make, ...state };
+}
+
+function AppCard({ app, error, onRetry, tokens }) {
+  const [agent, setAgent] = useState('claude');
+  const { token, make: allowPublish, ...state } = tokens;
 
   if (error) {
     return (
@@ -144,6 +153,96 @@ function AppCard({ app, error, onRetry }) {
         </div>
       )}
       {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
+    </section>
+  );
+}
+
+// ── Publishing ──────────────────────────────────────────────────────────────
+
+// How to publish without the browser. With their Fangorn token, POST /api/publish (worker/gateway.js): Fangorn signs on
+// their wallet and pays the gas, metered against the plan. Or the SDK/CLI with their own key, paying their own gas.
+// Filled with their token once they make one, else $FANGORN_TOKEN.
+const PUBLISH = [
+  ['http', 'HTTP', ({ site, token, repo }) => `export FANGORN_TOKEN=${token ?? 'fgn_g_…'}
+
+# One record. Publishing the same id again replaces it.
+curl -X POST ${site}/api/publish \\
+  -H "Authorization: Bearer $FANGORN_TOKEN" \\
+  -H "content-type: application/json" \\
+  -d '{ "repo": "${repo}", "record": { "id": "s-001", "type": "survey", "payload": { "site": "Point Lobos", "kelp": 0.62 } } }'
+
+# Many in one commit: "records": [ … ]. A file with one record: "file": { "base64": "…", "mime": "image/png" }`],
+  ['js', 'JavaScript', ({ site, repo }) => `const res = await fetch('${site}/api/publish', {
+  method: 'POST',
+  headers: { authorization: \`Bearer \${process.env.FANGORN_TOKEN}\`, 'content-type': 'application/json' },
+  body: JSON.stringify({
+    repo: '${repo}',
+    records: [
+      { id: 's-001', type: 'survey', payload: { site: 'Point Lobos', kelp: 0.62 } },
+      { id: 's-002', type: 'survey', payload: { site: 'Monastery Beach', kelp: 0.48 } },
+    ],
+  }),
+});
+if (res.status === 402) throw new Error('Past this month’s free publishes: pay per publish (x402)');
+console.log(await res.json()); // each record's cid, and the transaction`],
+  ['sdk', 'SDK', ({ repo }) => `// npm i @fangorn-network/sdk
+// Signs with your own key and pays your own gas (Base Sepolia ETH). Not metered by your plan.
+import { Fangorn } from '@fangorn-network/sdk';
+
+const fangorn = Fangorn.create({ privateKey: process.env.FANGORN_KEY, storage: { signedUrl: {} } });
+await fangorn.initRepo('${repo}'); // once
+await fangorn.uploadBatch('${repo}', [
+  { id: 's-001', type: 'survey', payload: { site: 'Point Lobos', kelp: 0.62 } },
+]);`],
+  ['cli', 'CLI', ({ repo }) => `# Signs with your own key and pays your own gas. Settings has your key.
+npm i -g @fangorn-network/sdk
+fangorn init
+
+fangorn repo init ${repo}
+fangorn add surveys.csv     # CSV/JSON rows become records; other files, one record each
+fangorn commit
+fangorn push`],
+];
+
+const PUBLISH_NOTE = {
+  http: 'Fangorn signs as your wallet and pays the gas, counted against your plan. Any repo name works: a new one is made on first publish.',
+  js: 'Run it on a server: the token can publish as you. Revoke it in Settings.',
+  sdk: 'For scripts that hold their own key. Use the key from Settings to publish as this account.',
+  cli: 'For big folders. Use the key from Settings to publish as this account.',
+};
+
+function PublishFromCode({ wallet, repos, tokens }) {
+  const [tab, setTab] = useState('http');
+  const [, , code] = PUBLISH.find(([k]) => k === tab);
+  const repo = repos?.[0]?.repo ?? 'kelp-surveys';
+  const usesToken = tab === 'http' || tab === 'js';
+  return (
+    <section className={styles.appCard} aria-label="Publish from code">
+      <div className={styles.appCardHead}>
+        <span className={styles.colTitle}>Publish from code</span>
+      </div>
+      <p className={styles.colText}>
+        A record is <code>{'{ id, type, payload }'}</code> in a repo of yours. It shows up in your app within a minute, and in any
+        other app that follows it: apps can follow every repo with a given name, from anyone, so publishing into a shared name
+        is how you add to someone else’s app.
+      </p>
+      <div className={styles.agentChoices} role="group" aria-label="How">
+        {PUBLISH.map(([k, label]) => (
+          <button key={k} type="button" className={styles.ghostBtnSm} aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </div>
+      <Cmd text={code({ site: SITE, token: tokens.token, wallet, repo })} label="Copy" />
+      <p className={styles.controlNote}>{PUBLISH_NOTE[tab]}</p>
+      {usesToken && !tokens.token && (
+        <div className={styles.appCardFoot}>
+          <span className={styles.controlNote}>This needs your Fangorn token.</span>
+          <button className={styles.ghostBtnSm} type="button" onClick={tokens.make} disabled={tokens.busy}>
+            {tokens.busy ? 'Setting up…' : 'Make a token'}
+          </button>
+        </div>
+      )}
+      {usesToken && tokens.token && <p className={styles.controlNote}>Your token is filled in above. It’s shown once; making a new one replaces it.</p>}
+      {tokens.error && <p className={styles.formError} role="alert">{tokens.error}</p>}
     </section>
   );
 }
@@ -198,31 +297,62 @@ function UseFromCode({ app, wallet, repos }) {
 
 // ── Your other apps ─────────────────────────────────────────────────────────
 
-// The apps you made by picking repos, each with its link to share. Free has none: New app offers the upgrade.
-function YourApps({ wallet, repos }) {
-  const { apps, error, create } = useApps();
+// The apps you made, each with its link to share.
+function YourApps({ wallet, repos, me, onChanged }) {
+  const { apps, error, create, refresh } = useApps();
+  const api = useApi();
+  const rates = useRates();
   const [making, setMaking] = useState(false);
+  const [resuming, setResuming] = useState({ name: null, error: null });
+  const changed = () => { refresh(); onChanged(); };
+  const spend = me?.spend ?? {}, stopped = new Set(me?.stopped ?? []);
+  const spent = Object.values(spend).reduce((a, b) => a + b, 0);
+  async function resume(name) {
+    setResuming({ name, error: null });
+    try { await api('PATCH', `/api/apps/${name}`, { paused: false }); setResuming({ name: null, error: null }); changed(); }
+    catch (e) { setResuming({ name: null, error: e.message }); }
+  }
   return (
     <section className={styles.section}>
       <div className={styles.toolbar}>
         <h2 className={styles.h2}>Your apps</h2>
         <button className={styles.primaryBtn} type="button" onClick={() => setMaking(true)}>New app</button>
       </div>
+      {me && (
+        <div className={styles.balanceRow}>
+          <div>
+            <span className={styles.colTitle}>Balance {me.balance < 0 ? `-$${(-me.balance).toFixed(2)}` : `$${me.balance.toFixed(2)}`}</span>
+            <span className={styles.controlNote}>{spent > 0 ? ` · $${spent.toFixed(2)} spent on apps this month` : ' · for apps besides your personal one'}</span>
+          </div>
+          <TopUp rates={rates} onDone={changed} />
+        </div>
+      )}
+      <RatesNote rates={rates} />
       {error && <p className={styles.formError} role="alert">{error}</p>}
+      {resuming.error && <p className={styles.formError} role="alert">{resuming.error}</p>}
       {!apps && !error && <p className={styles.pending} role="status">Loading…</p>}
       {apps?.length === 0 && (
-        <p className={styles.colText}>An app is a search and an MCP server over the repos you pick, yours or anyone’s, with a link to share.</p>
+        <p className={styles.colText}>An app is a search and an MCP server over the data you pick, with a link to share: your repos, every repo with a given name from anyone, or everything a publisher publishes.</p>
       )}
       {apps?.map((a) => (
         <div key={a.name} className={styles.appItem}>
           <div className={styles.appRow}>
             <span className={styles.cellName}>{appTitle(a)}</span>
-            <span className={styles.controlNote}>{(a.config.follow ?? []).length} {(a.config.follow ?? []).length === 1 ? 'repository' : 'repositories'}{a.config.paused ? ' · paused' : ''}</span>
+            <span className={styles.controlNote}>
+              {followSummary(a.config.follow, wallet)}
+              {spend[a.name] ? ` · $${spend[a.name].toFixed(2)} this month` : ''}
+              {a.config.paused ? (stopped.has(a.name) ? ' · paused: out of balance' : ' · paused') : ''}
+            </span>
+            {a.config.paused && (
+              <button className={styles.ghostBtnSm} type="button" disabled={resuming.name != null} onClick={() => resume(a.name)}>
+                {resuming.name === a.name ? 'Resuming…' : 'Resume'}
+              </button>
+            )}
           </div>
           <AppLinks app={a} />
         </div>
       ))}
-      {making && <NewAppDialog open onClose={() => setMaking(false)} wallet={wallet} repos={repos ?? []} create={create} />}
+      {making && <NewAppDialog open onClose={() => { setMaking(false); changed(); }} wallet={wallet} repos={repos ?? []} create={create} />}
     </section>
   );
 }
@@ -239,32 +369,30 @@ function Meter({ label, used, limit, format = (n) => n.toLocaleString() }) {
   );
 }
 
-function PlanStrip({ me, onChanged }) {
-  const { upgrade, busy, error, ready } = useUpgrade(onChanged);
+// Pay as you go: a free allowance each month, then each publish is paid for when it's made (worker/meter.js PRICES,
+// over x402). A comped Pro account (COMP_ADDRESSES, testnet) shows Pro's bigger allowance.
+function PlanStrip({ me }) {
   if (!me) return null;
   const pro = me.plan === 'pro';
-  const state = { busy, error };
-
+  const paid = me.usage.paid?.usd ?? 0;
   return (
     <section className={styles.planStrip} aria-label="Plan">
       <div className={styles.planName}>
-        <span className={styles.colTitle}>{pro ? 'Pro' : 'Free'}</span>
-        <span className={styles.controlNote}>
-          {pro ? `Paid through ${new Date(me.paidThrough).toLocaleDateString()}` : 'This month'}
-        </span>
+        <span className={styles.colTitle}>{pro ? 'Pro' : 'Pay as you go'}</span>
+        <span className={styles.controlNote}>{pro && me.paidThrough ? `Through ${new Date(me.paidThrough).toLocaleDateString()}` : 'This month'}</span>
       </div>
-      <Meter label="publishes" used={me.usage.commits} limit={me.limits.commits} />
-      <Meter label="stored" used={me.usage.bytes} limit={me.limits.bytes} format={formatBytes} />
+      <Meter label="free publishes" used={Math.min(me.usage.commits, me.limits.commits)} limit={me.limits.commits} />
+      <Meter label="free storage" used={Math.min(me.usage.bytes, me.limits.bytes)} limit={me.limits.bytes} format={formatBytes} />
       <div className={styles.planAction}>
-        <button className={pro ? styles.ghostBtnSm : styles.primaryBtn} type="button" onClick={upgrade} disabled={state.busy || !ready}>
-          {state.busy ? 'Paying…' : pro ? 'Add a month' : 'Upgrade · $9/mo'}
-        </button>
-        {!pro && <span className={styles.controlNote}>10,000 publishes, 5 GB. Paid in USDC.</span>}
-        {state.error && <span className={styles.formError} role="alert">{state.error}</span>}
+        <span className={styles.controlNote}>Past that: {PRICE_NOTE}, paid in USDC as you publish.</span>
+        {paid > 0 && <span className={styles.controlNote}>Paid this month: ${paid.toFixed(2)} for {me.usage.paid.commits} {me.usage.paid.commits === 1 ? 'publish' : 'publishes'}.</span>}
       </div>
     </section>
   );
 }
+
+// worker/meter.js PRICES, said plainly.
+const PRICE_NOTE = '$0.01 a publish plus $0.05 a MB';
 
 // ── Tables ──────────────────────────────────────────────────────────────────
 
@@ -415,7 +543,8 @@ const REPO_NAME = /^[a-z0-9][a-z0-9._-]{1,62}$/;
 const MAX_ROWS = 1000; // bigger batches go through the CLI
 
 function AddDataModal({ onClose, target, wallet, repos, onDone }) {
-  const { signers, getAccessToken } = useAuth();
+  const { signers, getAccessToken, wallet: signer } = useAuth();
+  const [quote, setQuote] = useState(null); // { price, answer(yes) } while asking whether to pay past the allowance
   const [file, setFile] = useState(null); // { records, columns } | { error }
   const [choice, setChoice] = useState(target ?? (repos?.[0]?.repo ?? ''));
   const [name, setName] = useState('');
@@ -461,7 +590,16 @@ function AddDataModal({ onClose, target, wallet, repos, onDone }) {
       setStep('Allowing Fangorn to sign for you…');
       await ensureSigner(signers);
       const records = file.records.map((r) => (r.type === 'file' ? { ...r, payload: { ...r.payload, title: r.payload.title.trim() } } : r));
-      await relayPublish(getAccessToken, { repo, records }, setStep, localHeaders(wallet));
+      // Past the free allowance: ask once, then pay each call of this upload as it comes (one signature each).
+      let agreed = false;
+      const pay = async (res, price) => {
+        if (!agreed) agreed = await new Promise((answer) => setQuote({ price, answer }));
+        setQuote(null);
+        if (!agreed) return null;
+        setStep(`Paying ${price ?? ''} in USDC…`);
+        return (await pay402(res, signer, wallet)).headers;
+      };
+      await relayPublish(getAccessToken, { repo, records }, setStep, localHeaders(wallet), { pay });
       setDone(true);
       onDone();
     } catch (err) {
@@ -491,8 +629,19 @@ function AddDataModal({ onClose, target, wallet, repos, onDone }) {
     <Modal open onClose={close} title="Add data" footer={(
       <>
         {error && <p className={styles.formError} role="alert">{error.text}</p>}
-        {step && <p className={styles.pending} role="status">{step}</p>}
-        <button className={styles.primaryBtn} type="button" onClick={go} disabled={!ready}>{step ? 'Publishing…' : 'Publish'}</button>
+        {quote ? (
+          <div className={styles.upgradeBox} role="alertdialog" aria-label="Pay to publish">
+            <p className={styles.colText}>
+              This month’s free publishes are used. Each publish past them costs <b>{quote.price}</b> in USDC, from your wallet.
+              {' '}An upload of many files is one publish per file; you’ll sign each payment.
+            </p>
+            <div className={styles.btnRow}>
+              <button className={styles.primaryBtn} type="button" onClick={() => quote.answer(true)}>Pay and publish</button>
+              <button className={styles.ghostBtnSm} type="button" onClick={() => quote.answer(false)}>Cancel</button>
+            </div>
+          </div>
+        ) : step && <p className={styles.pending} role="status">{step}</p>}
+        {!quote && <button className={styles.primaryBtn} type="button" onClick={go} disabled={!ready}>{step ? 'Publishing…' : 'Publish'}</button>}
       </>
     )}>
       <p className={styles.publishNotice}>Everything you publish is public. Earlier versions stay readable after you replace them.</p>
@@ -589,6 +738,7 @@ export default function Home({ path = [] }) {
   const { me, app, error: appError, refresh: refreshMe } = useMe();
   const [adding, setAdding] = useState(null); // null closed, else { repo }
   const [settings, setSettings] = useState(false);
+  const tokens = useToken();
 
   // #/account/data/<net>/<repo> opens one repo (older links: #/account/data/<repo>). Anything else is the overview.
   let open = null;
@@ -611,11 +761,13 @@ export default function Home({ path = [] }) {
         <button className={styles.ghostBtnSm} type="button" onClick={() => setSettings(true)}>Settings</button>
       </header>
 
-      <AppCard app={app} error={appError} onRetry={refreshMe} />
+      <AppCard app={app} error={appError} onRetry={refreshMe} tokens={tokens} />
+
+      {!appError && <PublishFromCode wallet={wallet} repos={repos} tokens={tokens} />}
 
       {!appError && <UseFromCode app={app} wallet={wallet} repos={repos} />}
 
-      <YourApps wallet={wallet} repos={repos} />
+      <YourApps wallet={wallet} repos={repos} me={me} onChanged={refreshMe} />
 
       <section className={styles.section}>
         <div className={styles.toolbar}>
@@ -648,7 +800,7 @@ export default function Home({ path = [] }) {
         {repo && <RepoView key={repo.repo} repo={repo} address={wallet} onAdd={() => setAdding({ repo: repo.repo })} />}
       </section>
 
-      <PlanStrip me={me} onChanged={refreshMe} />
+      <PlanStrip me={me} />
 
       {adding && <AddDataModal
         key={adding.repo ?? ''}

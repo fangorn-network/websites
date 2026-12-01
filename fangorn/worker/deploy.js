@@ -12,7 +12,7 @@
 
 import { createPublicClient, http, keccak256, toHex } from 'viem';
 import { SupportedNetworks } from '@fangorn-network/sdk/lib/config.js';
-import { appOf, deployedName, NETWORKS, OPS_REPO } from '../src/deploy.js';
+import { appOf, deployedName, followKind, NETWORKS, OPS_REPO } from '../src/deploy.js';
 import { quote, usd, fmtN, dueFor, MONTHS } from '../src/pricing.js';
 
 export const FREE_SLOTS = 50;
@@ -153,8 +153,8 @@ export async function deploy(ctx, owner, input, payment) {
   if ((await gh('GET', `/repos/${repo}/git/ref/heads/${branch}`)).status === 200) throw fail(409, `"${name}" is already requested and waiting for review: pick another name`);
   // Its repos: each on chain, with a commit. An index of nothing is no app.
   for (const f of config.follow) {
-    const [publisher, r] = f.split('/');
-    if (!await ctx.chain.headOf(config.network, publisher, r)) throw fail(400, `${f} has no commits on ${NETWORKS[config.network]} yet: publish to it first`);
+    const { kind, publisher, repo: r } = followKind(f);
+    if (kind === 'repo' && !await ctx.chain.headOf(config.network, publisher, r)) throw fail(400, `${f} has no commits on ${NETWORKS[config.network]} yet: publish to it first`);
   }
   // One pending request per wallet.
   const pending = await kv.pending(owner);

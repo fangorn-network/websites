@@ -14,12 +14,12 @@ const A = '0x7699006DAD0cC3d9b898F5362E8f11e8d8C89930', B = '0x11111111111111111
 
 // The config.
 assert.deepEqual(appOf({ name: 'watch-room', network: 'baseSepolia', follow: `${A}/watchroom\n${A}/watchroom`, publishPerDay: 10, publishView: 'watchroom-view' }), {
-  name: 'watch-room', config: { network: 'baseSepolia', follow: [`${A}/watchroom`], publishView: 'watchroom-view', publishPerDay: 10 },
+  name: 'watch-room', config: { network: 'baseSepolia', follow: [`${A.toLowerCase()}/watchroom`], publishView: 'watchroom-view', publishPerDay: 10 },
 });
-assert.deepEqual(appOf({ name: 'x', title: 'X marks', network: 'base', follow: [`${A}/x`] }).config, { name: 'X marks', network: 'base', follow: [`${A}/x`] });
+assert.deepEqual(appOf({ name: 'x', title: 'X marks', network: 'base', follow: [`${A}/x`] }).config, { name: 'X marks', network: 'base', follow: [`${A.toLowerCase()}/x`] });
 for (const [input, why] of [
   [{ name: 'Bad_Name' }, /name/], [{ name: 'app-sepolia' }, /-sepolia/], [{ network: 'arbitrum' }, /network/],
-  [{ follow: ['*'] }, /follow/], [{ follow: [`${A}/lb-*`] }, /follow/], [{ follow: [] }, /follow/], [{ publishPerDay: 1.5 }, /publishPerDay/],
+  [{ follow: ['*'] }, /follow/], [{ follow: ['ab*'] }, /follow/], [{ follow: ['/^x/'] }, /follow/], [{ follow: [] }, /follow/], [{ publishPerDay: 1.5 }, /publishPerDay/],
 ]) assert.throws(() => appOf({ name: 'app', network: 'base', follow: [`${A}/x`], ...input }), why);
 assert.equal(deployedName('app', 'base'), 'app');
 assert.equal(deployedName('app', 'baseSepolia'), 'app-sepolia');
@@ -82,7 +82,7 @@ function fakeGitHub({ taken = [], branches = [], prStatus = 201, pulls = {} } = 
   return { gh, files, refs, opened };
 }
 const memKV = () => { const m = new Map(); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => void m.set(k, v), delete: async (k) => void m.delete(k), list: async ({ prefix }) => ({ keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }) }; };
-const onChain = (empty = []) => ({ headOf: async (net, p, r) => !empty.includes(`${p}/${r}`) });
+const onChain = (empty = []) => ({ headOf: async (net, p, r) => !empty.map((e) => e.toLowerCase()).includes(`${p}/${r}`.toLowerCase()) });
 const settles = (overrides = {}) => {
   const seen = [];
   return { seen, verify: async (p, r) => (seen.push(['verify', p, r]), { isValid: true, payer: A, ...overrides.verify }), settle: async (p, r) => (seen.push(['settle', p, r]), { success: true, transaction: '0xfeed', network: 'base', ...overrides.settle }) };
@@ -96,7 +96,7 @@ const header = btoa(JSON.stringify({ x402Version: 1, scheme: 'exact', network: '
   const g = fakeGitHub(), kv = memKV();
   const out = await deploy(ctxOf({ gh: g.gh, kv: ledger(kv) }), A, free, null);
   assert.deepEqual(out, { url: 'https://github.com/o/r/pull/7', number: 7, name: 'kelp', deployed: 'kelp-sepolia' });
-  assert.deepEqual(g.files['apps/kelp.json'], { network: 'baseSepolia', follow: [`${A}/kelp`], publishPerDay: 5, billing: { owner: A, plan: 'free' } });
+  assert.deepEqual(g.files['apps/kelp.json'], { network: 'baseSepolia', follow: [`${A.toLowerCase()}/kelp`], publishPerDay: 5, billing: { owner: A, plan: 'free' } });
   assert.match(g.opened[0].title, /Deploy kelp-sepolia \(free\)/);
   assert.deepEqual(JSON.parse(kv.m.get(`free:kelp`)), { owner: A, pr: 7 });
   // One pending request per wallet: a second waits while the first is open.
@@ -143,7 +143,7 @@ await assert.rejects(deploy(ctxOf({ gh: fakeGitHub({ taken: ['apps/kelp.json'] }
 await assert.rejects(deploy(ctxOf({ gh: fakeGitHub({ taken: ['apps/kelp'] }).gh }), A, free, null), (e) => e.status === 409);
 await assert.rejects(deploy(ctxOf({ gh: fakeGitHub({ branches: ['refs/heads/deploy/kelp'] }).gh }), A, free, null), /already requested/);
 await assert.rejects(deploy(ctxOf({ chain: onChain([`${A}/kelp`]) }), A, free, null), /no commits/);
-await assert.rejects(deploy(ctxOf(), A, { ...free, follow: ['nope'] }, null), (e) => e.status === 400);
+await assert.rejects(deploy(ctxOf(), A, { ...free, follow: ['0x12/nope'] }, null), (e) => e.status === 400);
 await assert.rejects(deploy(ctxOf(), A, { ...free, usage: { events: 200000 } }, null), /self-serve/);
 { // A failed PR gives the name back, and records no slot.
   const g = fakeGitHub({ prStatus: 422 }), kv = memKV();

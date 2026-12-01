@@ -10,7 +10,7 @@
 //      `app` picks one; else their personal app if it takes them, else the first pooled, else the first dedicated. None:
 //      their personal app (u-<address>, following <address>/*, in the pool on Base Sepolia), made on first use.
 //   3. Metered (worker/meter.js): within the plan, it goes; past it, it's paid for on its own over x402 (402 until the
-//      payment comes), or the plan is upgraded (/api/plan).
+//      payment comes). (/api/plan's prepaid Pro still works but isn't offered.)
 //   4. Forwarded with a derived grant (one app, these repos, this many signatures, minutes): over the POOL binding to a
 //      pooled app, over HTTPS to a dedicated one. The app's answer comes back, with `via` and `usage`.
 //   5. A pooled app is asked to run now, so the record is searchable in seconds.
@@ -115,11 +115,11 @@ export async function publish(ctx, token, body, req) {
   }
 
   // Past the plan: this publish, paid on its own.
-  const upgrade = `${site}/#/account`;
-  if (!ctx.x402) throw fail(402, `your ${held.plan} plan's publishes for this month are used, and paying per publish isn't set up yet: upgrade at ${upgrade}`, { body: { upgrade } });
+  const account = `${site}/#/account`;
+  if (!ctx.x402) throw fail(402, `this month's free publishes are used, and paying per publish isn't set up yet`, { body: { account } });
   const price = usd(held.due);
   const res = await ctx.x402.charge(req, price, forward, { body });
-  if (res.status === 402) return withVia(res, { error: `your ${held.plan} plan's publishes for this month are used: pay ${price} for this one, or upgrade`, price, upgrade });
+  if (res.status === 402) return withVia(res, { error: `this month's free publishes are used: this one costs ${price} (USDC, x402)`, price, account });
   if (res.ok) {
     const receipt = receiptOf(res);
     await meter.paid({ commits: shape.commits, bytes: shape.bytes, usd: held.due, tx: receipt?.transaction ?? null, network: receipt?.network ?? null });

@@ -93,7 +93,7 @@ assert.equal((await meterOf(ME).state()).used.commits, used);
 await meterOf(ME).reserve({ commits: PLANS.free.commits - used, bytes: 0 });
 ({ res, out } = await call({ repo: 'notes', record: rec('p1') }));
 assert.equal(res.status, 402);
-assert.match(out.error, /plan's publishes for this month are used/);
+assert.match(out.error, /free publishes are used/);
 assert.equal(out.price, '$0.01');
 const { required, signature } = await payFor(res);
 assert.deepEqual([required.accepts[0].amount, required.accepts[0].network], ['10000', NET]); // $0.01, 6 decimals
@@ -112,6 +112,6 @@ assert.equal(fac.settled.length, 1);
 await publish(failing, token, { repo: 'notes', record: rec('q') }, post({}, { 'payment-signature': (await payFor((await call({ repo: 'notes', record: rec('q') })).res)).signature }));
 assert.equal(fac.settled.length, 1);
 
-// without x402 set up: a plain 402 that says how to upgrade
-await assert.rejects(publish({ ...ctx, x402: null }, token, { repo: 'notes', record: rec('r') }, post({})), (e) => e.status === 402 && /upgrade/.test(e.message));
+// without x402 set up: a plain 402 that says paying per publish isn't set up
+await assert.rejects(publish({ ...ctx, x402: null }, token, { repo: 'notes', record: rec('r') }, post({})), (e) => e.status === 402 && /isn't set up/.test(e.message));
 console.log('gateway ok');

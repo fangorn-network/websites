@@ -3,11 +3,16 @@ import styles from './Home.module.css';
 import { useAuth } from './authContext';
 import { Modal } from './Modal';
 import { CopyButton } from './CopyButton';
-import { pay402 } from './x402';
+import { followRule, followKind } from './deploy';
+import { pay402, refusalOf } from './x402';
+import { truncate } from './format';
 
 // Your apps in the pool (worker/apps.js, /api/apps): the personal one (made at sign-in, follows all your repos) and the
-// ones you make by picking repos. Nobody types an address: your own repos are checkboxes, and other people's are added
-// from their repo page ("Add to my app"). Named apps are on Pro; the free plan is the personal app.
+// ones you make. An app follows rules (src/deploy.js followRule): your own repos are checkboxes, "everything you
+// publish" is one more, and rules for anyone's repos (every repo with a name, everything a publisher publishes, one
+// repo) are added by kind. From a repo's page, "Add to my app" offers that repo, its name from anyone, or its publisher.
+// The personal app is free. Every other app (up to 3) runs on a prepaid USDC balance and is billed by what it uses
+// (worker/billing.js): useTopUp adds to it, useRates says what an app costs.
 
 const NET = 'baseSepolia';
 // A follow entry: publisher/repo, the publisher lowercased (as the pool matches them).
@@ -15,7 +20,7 @@ export const followOf = (publisher, repo) => `${publisher.toLowerCase()}/${repo}
 // An app name the pool takes: lowercase letters, numbers, dashes.
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
-/** fetch() against this site's API as the signed-in person. → JSON; { paymentRequired, res } on a 402; throws (with .upgrade) otherwise. */
+/** fetch() against this site's API as the signed-in person. → JSON; { paymentRequired, res } on a 402; throws otherwise. */
 // `pnpm run local`: the local Worker mocks the pool and Privy, and takes the caller from this header (worker/index.js).
 export const LOCAL = import.meta.env.VITE_LOCAL_MOCKS === '1';
 export const localHeaders = (address) => (LOCAL && address ? { 'x-local-address': address } : {});
@@ -31,32 +36,77 @@ export function useApi() {
     });
     if (res.status === 402) return { res, paymentRequired: true };
     const out = res.headers.get('content-type')?.includes('json') ? await res.json().catch(() => ({})) : {};
-    if (!res.ok) throw Object.assign(new Error(out.error || 'The account service is unavailable. Try again in a moment.'), { upgrade: out.upgrade === true });
+    if (!res.ok) throw new Error(out.error || 'The account service is unavailable. Try again in a moment.');
     return out;
   }, [getAccessToken, address]);
 }
 
-/** Pro, paid up front for a month over x402 (USDC). → { upgrade(), busy, error } */
-export function useUpgrade(onDone) {
+/** A top-up of the apps balance, paid over x402 in USDC. → { topUp(usd), busy, error } */
+export function useTopUp(onDone) {
   const { wallet, user } = useAuth();
   const api = useApi();
-  const [state, setState] = useState({ busy: false, error: null });
-  const upgrade = async () => {
-    setState({ busy: true, error: null });
+  const [state, setState] = useState({ busy: null, error: null });
+  const topUp = async (usd) => {
+    setState({ busy: usd, error: null });
     try {
-      const first = await api('POST', '/api/plan', { months: 1 });
+      const first = await api('POST', '/api/balance', { usd });
       if (first.paymentRequired) {
         const { headers } = await pay402(first.res, wallet, user.wallet.address);
-        const paid = await api('POST', '/api/plan', { months: 1 }, headers);
-        if (paid.paymentRequired) throw new Error('The payment didn’t go through.');
+        const paid = await api('POST', '/api/balance', { usd }, headers);
+        if (paid.paymentRequired) throw new Error(`The payment didn’t go through: ${await refusalOf(paid.res) ?? 'the facilitator refused it'}.`);
       }
-      setState({ busy: false, error: null });
+      setState({ busy: null, error: null });
       onDone?.();
     } catch (e) {
-      setState({ busy: false, error: /rejected|denied|closed/i.test(e?.message ?? '') ? 'Cancelled.' : e?.message ?? String(e) });
+      setState({ busy: null, error: /rejected|denied|closed/i.test(e?.message ?? '') ? 'Cancelled.' : e?.message ?? String(e) });
     }
   };
-  return { upgrade, ...state, ready: Boolean(wallet) };
+  return { topUp, ...state, ready: Boolean(wallet) };
+}
+
+/** What an app costs to run (GET /api/rates): { idleMonth, per1kRecords, per1kSearches, searchIndex, minBalance, topUps }. */
+let ratesCache;
+export function useRates() {
+  const [rates, setRates] = useState(ratesCache ?? null);
+  useEffect(() => {
+    if (ratesCache) return;
+    let stop = false;
+    fetch('/api/rates').then((r) => r.json()).then((r) => { ratesCache = r; if (!stop) setRates(r); }, () => {});
+    return () => { stop = true; };
+  }, []);
+  return rates;
+}
+
+const money = (n) => (n < 0.01 ? `$${n.toFixed(4).replace(/0+$/, '')}` : `$${n.toFixed(2)}`);
+
+/** The rates, in a sentence. */
+export function RatesNote({ rates }) {
+  if (!rates) return null;
+  return (
+    <p className={styles.controlNote}>
+      Billed by use, at cost to us plus a margin: about {money(rates.idleMonth)} a month to keep an app running, {money(rates.per1kRecords)} per
+      1,000 records indexed, and {money(rates.per1kSearches)} per 1,000 searches (of {rates.searchIndex.toLocaleString()} records). It pauses at $0.
+    </p>
+  );
+}
+
+/** Top-up buttons for the apps balance. */
+export function TopUp({ onDone, rates, label = 'Top up' }) {
+  const { topUp, busy, error, ready } = useTopUp(onDone);
+  const amounts = rates?.topUps ?? [5, 20, 50];
+  return (
+    <div className={styles.topUp}>
+      <div className={styles.btnRow}>
+        <span className={styles.controlNote}>{label}</span>
+        {amounts.map((usd) => (
+          <button key={usd} className={styles.ghostBtnSm} type="button" disabled={!ready || busy != null} onClick={() => topUp(usd)}>
+            {busy === usd ? 'Paying…' : `$${usd}`}
+          </button>
+        ))}
+      </div>
+      {error && <p className={styles.formError} role="alert">{error}</p>}
+    </div>
+  );
 }
 
 /** Your named apps (the personal one left out): { apps, error, refresh, create, addTo }. */
@@ -83,56 +133,109 @@ export function useApps() {
   return { apps, error, refresh, create, addTo };
 }
 
+/** A follow rule in words. `me`: the signed-in address, so their own read as "you". */
+export function describeFollow(rule, me) {
+  const k = followKind(rule);
+  const who = (p) => (me && p === me.toLowerCase() ? 'you' : truncate(p, 6, 4));
+  switch (k.kind) {
+    case 'repo': return me && k.publisher === me.toLowerCase() ? k.repo : `${k.repo} · ${who(k.publisher)}`;
+    case 'publisher': return who(k.publisher) === 'you' ? 'Everything you publish' : `Everything ${who(k.publisher)} publishes`;
+    case 'publisherPrefix': return `${who(k.publisher) === 'you' ? 'Your repos' : `${who(k.publisher)}’s repos`} starting “${k.prefix}”`;
+    case 'name': return `Every repo named “${k.repo}”, from anyone`;
+    default: return `Every repo starting “${k.prefix}”, from anyone`;
+  }
+}
+
+/** An app's rules, shortly: the first few in words, then how many more. */
+export function followSummary(follow = [], me, most = 3) {
+  const words = follow.slice(0, most).map((f) => describeFollow(f, me));
+  return follow.length > most ? `${words.join(' · ')} · ${follow.length - most} more` : words.join(' · ');
+}
+
 // What an app is shown as: its title, else its name without the network suffix.
 export const appTitle = (a) => a.config?.name || a.name.replace(/-sepolia$/, '');
 
-// The upgrade box, where a free account first tries to make an app.
-function UpgradeBox({ onUpgraded }) {
-  const { upgrade, busy, error, ready } = useUpgrade(onUpgraded);
+// Rules for anyone's repos, by kind: what to type, and the rule it makes.
+const RULE_KINDS = [
+  ['name', 'Repo name, from anyone', 'kelp-surveys', 'Every publisher’s repo with this name, now and later. End it with * for a prefix: kelp-*.', (t) => t.replace(/^\*\//, '')],
+  ['publisher', 'Everything from a publisher', '0x…', 'Every repo this address publishes, now and later.', (t) => `${t.replace(/\/\*?$/, '')}/*`],
+  ['repo', 'One repo', '0x…/kelp-surveys', 'One publisher’s repo: publisher address, a slash, the repo name.', (t) => t],
+];
+
+/** Adds a follow rule of any kind. `onAdd(rule)`; `taken`: rules already in. */
+function RuleBuilder({ onAdd, taken, disabled }) {
+  const [kind, setKind] = useState('name');
+  const [text, setText] = useState('');
+  const [error, setError] = useState(null);
+  const [, , placeholder, hint, toRule] = RULE_KINDS.find(([k]) => k === kind);
+  function add(e) {
+    e?.preventDefault();
+    const t = text.trim();
+    if (!t) return;
+    try {
+      const rule = followRule(toRule(t));
+      if (taken.has(rule)) throw new Error('Already in this app.');
+      onAdd(rule);
+      setText(''); setError(null);
+    } catch (err) { setError(err.message.replace(/^follow: /, '')); }
+  }
   return (
-    <div className={styles.upgradeBox}>
-      <p className={styles.colText}><b>More apps are on Pro.</b> Free includes your personal app. Pro is $9 a month: up to 3 more apps, 10,000 publishes, 5 GB.</p>
-      <button className={styles.primaryBtn} type="button" onClick={upgrade} disabled={busy || !ready}>{busy ? 'Paying…' : 'Upgrade · $9/mo'}</button>
+    <div className={styles.ruleBuilder}>
+      <div className={styles.agentChoices} role="group" aria-label="Kind of rule">
+        {RULE_KINDS.map(([k, label]) => (
+          <button key={k} type="button" className={styles.ghostBtnSm} aria-pressed={kind === k} disabled={disabled}
+            onClick={() => { setKind(k); setError(null); }}>{label}</button>
+        ))}
+      </div>
+      <div className={styles.inlineValue}>
+        <input className={styles.input} value={text} placeholder={placeholder} disabled={disabled} aria-label={placeholder}
+          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(e); }} />
+        <button className={styles.ghostBtnSm} type="button" onClick={add} disabled={disabled || !text.trim()}>Add</button>
+      </div>
+      <p className={styles.controlNote}>{hint}</p>
       {error && <p className={styles.formError} role="alert">{error}</p>}
     </div>
   );
 }
 
 /**
- * New app: a name and which repos it follows. `repos`: your own ([{ repo }]); `extra`: a follow entry to start with
- * (someone else's repo, from its page) and how to show it.
+ * New app: a name and what it follows. `repos`: your own ([{ repo }]); `extra`: a rule to start with (from a repo's
+ * page) and how to show it.
  */
 export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create, onCreated }) {
   const [name, setName] = useState('');
   const [picked, setPicked] = useState(() => new Set(extra ? [extra.entry] : []));
-  const [state, setState] = useState({ busy: false, error: null, upgrade: false });
+  const [state, setState] = useState({ busy: false, error: null, topUp: false });
   const [made, setMade] = useState(null);
+  const rates = useRates();
 
+  const everything = followOf(wallet, '*');
   const options = [
-    ...(extra ? [{ entry: extra.entry, label: extra.label }] : []),
-    ...repos.map((r) => ({ entry: followOf(wallet, r.repo), label: r.repo })).filter((o) => o.entry !== extra?.entry),
+    { entry: everything, label: 'Everything you publish', note: 'now and later' },
+    ...repos.map((r) => ({ entry: followOf(wallet, r.repo), label: r.repo })),
   ];
+  const ruled = [...picked].filter((e) => !options.some((o) => o.entry === e));
   const toggle = (entry) => setPicked((s) => { const n = new Set(s); if (n.has(entry)) n.delete(entry); else n.add(entry); return n; });
   const ready = slug(name).length >= 2 && picked.size > 0 && !state.busy;
 
   async function go(e) {
     e?.preventDefault();
     if (!ready) return;
-    setState({ busy: true, error: null, upgrade: false });
+    setState({ busy: true, error: null, topUp: false });
     try {
       const app = await create({ name, follow: [...picked] });
       setMade(app);
-      setState({ busy: false, error: null, upgrade: false });
+      setState({ busy: false, error: null, topUp: false });
       onCreated?.(app);
     } catch (err) {
-      setState({ busy: false, error: err.upgrade ? null : err.message, upgrade: err.upgrade });
+      setState({ busy: false, error: err.message, topUp: err.topUp });
     }
   }
 
   if (made) {
     return (
       <Modal open={open} onClose={onClose} title="App ready">
-        <p className={styles.colText}><b>{appTitle(made)}</b> is live. Share its link, or add it to your agent.</p>
+        <p className={styles.colText}><b>{appTitle(made)}</b> is live. Share its link, or add it to your agent. New records show up within a few minutes.</p>
         <AppLinks app={made} />
         <div className={styles.btnRow}><button className={styles.primaryBtn} type="button" onClick={onClose}>Done</button></div>
       </Modal>
@@ -140,27 +243,47 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="New app" footer={!state.upgrade && (
+    <Modal open={open} onClose={onClose} title="New app" footer={(
       <>
         {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
+        {state.topUp && <TopUp rates={rates} onDone={() => go()} label="Top up, then it’s made:" />}
         <button className={styles.primaryBtn} type="button" onClick={go} disabled={!ready}>{state.busy ? 'Creating…' : 'Create app'}</button>
       </>
     )}>
-      {state.upgrade ? <UpgradeBox onUpgraded={() => go()} /> : (
+      {(
         <form onSubmit={go}>
           <div className={styles.field}>
             <label className={styles.fieldLabel} htmlFor="app-name">Name</label>
             <input id="app-name" className={styles.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="Kelp surveys" disabled={state.busy} />
           </div>
           <div className={styles.field}>
-            <div className={styles.fieldLabel}>Repositories</div>
-            {options.length ? options.map((o) => (
+            <div className={styles.fieldLabel}>Your data</div>
+            {options.map((o) => (
               <label key={o.entry} className={styles.checkRow}>
                 <input type="checkbox" checked={picked.has(o.entry)} onChange={() => toggle(o.entry)} disabled={state.busy} />
-                <span>{o.label}</span>
+                <span>{o.label}{o.note && <span className={styles.controlNote}> · {o.note}</span>}</span>
               </label>
-            )) : <p className={styles.colText}>You have no repositories yet. Add data first, or add someone else’s repository from its page.</p>}
-            <p className={styles.controlNote}>To add someone else’s, open it from <a className={styles.resLink} href="#/explore">Explore</a> and choose “Add to my app”.</p>
+            ))}
+          </div>
+          <div className={styles.field}>
+            <div className={styles.fieldLabel}>Anyone’s data</div>
+            {ruled.length > 0 && (
+              <ul className={styles.ruleList}>
+                {ruled.map((r) => (
+                  <li key={r}>
+                    <span>{r === extra?.entry && extra.label ? extra.label : describeFollow(r, wallet)}</span>
+                    <button type="button" className={styles.linkBtn} onClick={() => toggle(r)} disabled={state.busy} aria-label={`Remove ${r}`}>Remove</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <RuleBuilder taken={picked} disabled={state.busy} onAdd={(r) => setPicked((s) => new Set(s).add(r))} />
+            <p className={styles.controlNote}>Find repos on <a className={styles.resLink} href="#/explore">Explore</a>; each one’s page has “Add to my app”.</p>
+          </div>
+          <div className={styles.field}>
+            <div className={styles.fieldLabel}>Cost</div>
+            <p className={styles.colText}>Your personal app is free. This one runs on your balance.</p>
+            <RatesNote rates={rates} />
           </div>
         </form>
       )}
@@ -193,15 +316,26 @@ export function AddToApp({ publisher, repo }) {
   return (
     <>
       <button className={styles.ghostBtn} type="button" onClick={() => setOpen(true)}>Add to my app</button>
-      {open && <AddToAppDialog onClose={() => setOpen(false)} wallet={user?.wallet?.address} entry={followOf(publisher, repo)} label={repo} />}
+      {open && <AddToAppDialog onClose={() => setOpen(false)} wallet={user?.wallet?.address} publisher={publisher} repo={repo} />}
     </>
   );
 }
 
-function AddToAppDialog({ onClose, wallet, entry, label }) {
+// What "Add to my app" can add from one repo's page: that repo, every repo with its name, or all its publisher's.
+const scopesOf = (publisher, repo, me) => [
+  ['repo', 'Just this repo', followOf(publisher, repo)],
+  ['name', `Every “${repo}”, from anyone`, followRule(repo)],
+  ['publisher', me && publisher.toLowerCase() === me.toLowerCase() ? 'Everything you publish' : 'Everything from this publisher', followOf(publisher, '*')],
+];
+
+function AddToAppDialog({ onClose, wallet, publisher, repo }) {
   const { apps, error, create, addTo } = useApps();
   const [making, setMaking] = useState(false);
+  const [scope, setScope] = useState('repo');
   const [state, setState] = useState({ busy: null, error: null, done: null });
+  const scopes = scopesOf(publisher, repo, wallet);
+  const [, , entry] = scopes.find(([k]) => k === scope);
+  const label = describeFollow(entry, wallet);
 
   if (making || (apps && !apps.length)) {
     return <NewAppDialog open onClose={onClose} wallet={wallet} extra={{ entry, label }} create={create} />;
@@ -212,12 +346,19 @@ function AddToAppDialog({ onClose, wallet, entry, label }) {
     catch (e) { setState({ busy: null, error: e.message, done: null }); }
   }
   return (
-    <Modal open onClose={onClose} title={`Add ${label} to an app`}>
+    <Modal open onClose={onClose} title={`Add ${repo} to an app`}>
       {state.done ? <>
         <p className={styles.colText}><b>{label}</b> is in <b>{appTitle(state.done)}</b>. Its records are searchable there in a minute or two.</p>
         <AppLinks app={state.done} />
         <div className={styles.btnRow}><button className={styles.primaryBtn} type="button" onClick={onClose}>Done</button></div>
       </> : <>
+        <div className={styles.field}>
+          <div className={styles.agentChoices} role="group" aria-label="What to add">
+            {scopes.map(([k, text]) => (
+              <button key={k} type="button" className={styles.ghostBtnSm} aria-pressed={scope === k} onClick={() => setScope(k)}>{text}</button>
+            ))}
+          </div>
+        </div>
         {error && <p className={styles.formError} role="alert">{error}</p>}
         {!apps && !error && <p className={styles.pending} role="status">Loading your apps…</p>}
         {apps?.map((a) => {
@@ -232,7 +373,7 @@ function AddToAppDialog({ onClose, wallet, entry, label }) {
           );
         })}
         {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
-        <div className={styles.btnRow}><button className={styles.ghostBtnSm} type="button" onClick={() => setMaking(true)}>New app with {label}</button></div>
+        <div className={styles.btnRow}><button className={styles.ghostBtnSm} type="button" onClick={() => setMaking(true)}>New app with this</button></div>
       </>}
     </Modal>
   );

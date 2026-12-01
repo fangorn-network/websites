@@ -17,14 +17,18 @@
 //   - prices: { "GET /search": "$0.001", "POST /mcp/*": "$0.01", … } (westmarch's x402 routes). Buyers pay USDC on
 //     X402_NETWORK to the owner's 0xSplits split (worker/splits.js): the owner's share and Fangorn's fee, on chain.
 //     A raw `x402` is refused: payTo is ours to set.
-//   - Names starting `u-` are personal apps (worker/gateway.js), made by /api/publish, not here.
+//   - Names starting `u-` are personal apps (worker/gateway.js), made by /api/publish, not here. They're free.
+//   - Every other app is billed by use against its owner's balance (worker/billing.js). Removing one takes its last bill
+//     first (ctx.billNow).
 
-import { appOf, deployedName } from '../src/deploy.js';
+import { appOf, deployedName, followKind } from '../src/deploy.js';
 import { PLANS } from './meter.js';
+import { MIN_BALANCE } from './billing.js';
 
 export const PER_OWNER = 3; // named apps per person, besides their personal one
-// Named apps by plan: free is the personal app only; Pro adds up to PER_OWNER. ctx.appsPerPlan overrides (FREE_APPS).
-export const APPS_PER_PLAN = { free: 0, pro: PER_OWNER };
+// Free is the personal app. Every other app runs on its owner's prepaid balance and is billed by use (worker/billing.js):
+// making one, or resuming one paused for want of balance, needs at least MIN_BALANCE. ctx.freeApps (FREE_APPS, testing
+// on staging) skips the balance check.
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const PRICE = /^\$(\d{1,4})(\.\d{1,6})?$/;
@@ -51,12 +55,21 @@ function shortOf(name, network) {
 }
 
 /**
- * ctx: { pool (worker/pool.js), plan (address → 'free' | 'pro'), payToFor (address → { payTo }) (worker/splits.js),
- * x402: { network, facilitator }, chain? ({ headOf }: follows must have commits), perOwner? (every plan), appsPerPlan?, site? (this site's origin) }
+ * ctx: { pool (worker/pool.js), plan (address → 'free' | 'pro'), balance (address → USD), billNow? ((owner, name) → a
+ * last bill before removing), payToFor (address → { payTo }) (worker/splits.js), x402: { network, facilitator },
+ * chain? ({ headOf }: follows must have commits), perOwner?, freeApps?, site? (this site's origin) }
  */
 export function apps(ctx) {
   const { pool } = ctx;
-  const perPlan = { ...APPS_PER_PLAN, ...(ctx.perOwner != null && { free: ctx.perOwner, pro: ctx.perOwner }), ...ctx.appsPerPlan };
+  const most = ctx.perOwner ?? PER_OWNER;
+  const funded = async (owner, doing) => {
+    if (ctx.freeApps) return;
+    const balance = await ctx.balance(owner);
+    if (balance < MIN_BALANCE) {
+      throw Object.assign(fail(403, `${doing} runs on your balance (your personal app is the free one): top up at least $${MIN_BALANCE}. You have $${Math.max(0, balance).toFixed(2)}`),
+        { body: { topUp: true, balance, min: MIN_BALANCE } });
+    }
+  };
   const view = (s) => {
     const name = s.name, url = s.hostname ? `https://${s.hostname}` : `${ctx.site ?? 'https://fangorn.network'}/apps/${name}`;
     return { ...s, deployed: name, url, mcp: `${url}/mcp`, personal: name.startsWith('u-'), config: { ...(s.config ?? {}), paused: s.paused } };
@@ -68,11 +81,13 @@ export function apps(ctx) {
     const { config } = appOf({ ...input, name: short, network: network ?? input.network, title: input.title ?? input.name });
     const plan = await ctx.plan(owner), limits = PLANS[plan];
     if ((config.publishPerDay ?? 0) > limits.publishPerDay) throw fail(403, `publishPerDay: up to ${limits.publishPerDay} on the ${plan} plan`);
-    if (plan === 'free' && config.network === 'base' && config.publishPerDay) throw fail(403, 'publishing on Base mainnet spends real gas: upgrade to publish there');
-    if (plan === 'free' && config.publishView) throw fail(403, 'publishView spends gas on every new root: upgrade for it');
+    if (plan === 'free' && config.network === 'base' && config.publishPerDay) throw fail(403, 'publishing through an app on Base mainnet spends real gas: not open yet');
+    if (plan === 'free' && config.publishView) throw fail(403, 'publishView spends gas on every new root: not open yet');
+    // A single named repo must exist already (a typo would index nothing). Rules (a publisher's everything, a name
+    // from anyone, a prefix) are for repos that don't exist yet too: those are taken as given.
     if (ctx.chain) for (const f of config.follow) {
-      const [publisher, repo] = f.split('/');
-      if (!await ctx.chain.headOf(config.network, publisher, repo)) throw fail(400, `${f} has no commits yet: publish to it first`);
+      const k = followKind(f);
+      if (k.kind === 'repo' && !await ctx.chain.headOf(config.network, k.publisher, k.repo)) throw fail(400, `${f} has no commits yet: publish to it first`);
     }
     const routes = routesOf(input.prices);
     if (routes) {
@@ -89,8 +104,7 @@ export function apps(ctx) {
   };
   const named = async (owner, isNew) => {
     if (!isNew) return;
-    const plan = await ctx.plan(owner), most = perPlan[plan] ?? 0;
-    if (!most) throw Object.assign(fail(403, `more apps are on the Pro plan: upgrade to make one`), { body: { upgrade: true } });
+    await funded(owner, 'An app');
     const all = (await pool.list(owner)).filter((a) => !a.name.startsWith('u-') && a.runtime !== 'dedicated');
     if (all.length >= most) throw fail(409, `you have ${most} apps already, the most for now: remove one first`);
   };
@@ -135,12 +149,23 @@ export function apps(ctx) {
         if (name.startsWith('u-')) throw fail(400, 'a personal app follows all your repos: pause or resume it, nothing else');
         s = await pool.put(name, config, owner);
       }
-      if ('paused' in input && Boolean(input.paused) !== s.paused) s = await pool.action(name, input.paused ? 'pause' : 'resume', owner);
+      if ('paused' in input && Boolean(input.paused) !== s.paused) {
+        if (!input.paused && !name.startsWith('u-')) await funded(owner, 'Resuming an app');
+        s = await pool.action(name, input.paused ? 'pause' : 'resume', owner);
+      }
       return view(s);
     },
 
-    async remove(owner, name) { await mine(owner, name); return pool.remove(name, owner); },
-    async action(owner, name, action) { await mine(owner, name); return view(await pool.action(name, action, owner)); },
+    async remove(owner, name) {
+      await mine(owner, name);
+      if (!name.startsWith('u-')) await ctx.billNow?.(owner, name);
+      return pool.remove(name, owner);
+    },
+    async action(owner, name, action) {
+      await mine(owner, name);
+      if (action === 'resume' && !name.startsWith('u-')) await funded(owner, 'Resuming an app');
+      return view(await pool.action(name, action, owner));
+    },
   };
 }
 
