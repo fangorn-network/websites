@@ -11,7 +11,7 @@ import { ensureSigner } from './signer';
 import { useApi, useUpgrade, useApps, NewAppDialog, AppLinks, appTitle, localHeaders } from './Apps';
 
 // #/account: one screen. Your app (made at sign-in: worker/index.js POST /api/me/app), the command that connects
-// your agent to it, the data in it, and your plan. Everything else (wallet, CLI, token) is in Settings.
+// your agent to it, how to use it from code instead (HTTP or the SDK), the data in it, and your plan. Everything else (wallet, CLI, token) is in Settings.
 // Testnet only for now: uploads are relayed (Fangorn pays the gas), so there's no wallet funding here.
 
 // The site's MCP server (publish, whoami, usage); from a dev server (localhost), the deployed one.
@@ -144,6 +144,54 @@ function AppCard({ app, error, onRetry }) {
         </div>
       )}
       {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
+    </section>
+  );
+}
+
+// ── Without an agent ────────────────────────────────────────────────────────
+
+// The same data from code: the app's HTTP routes (westmarch src/indexer/index.js: /search, /view.json, public, CORS
+// open), or the SDK reading a repo straight from the chain and IPFS. Filled with their app, wallet and a repo of theirs.
+const CODE = [
+  ['http', 'HTTP', ({ url }) => `# Search everything your app follows, by meaning
+curl "${url}/search?q=guitar+tabs&k=5"
+
+# Every record it holds
+curl ${url}/view.json`],
+  ['js', 'JavaScript', ({ url }) => `const res = await fetch(\`${url}/search?q=\${encodeURIComponent('guitar tabs')}&k=5\`);
+for (const r of await res.json()) console.log(r.repo, r.id, r.payload);`],
+  ['sdk', 'SDK', ({ wallet, repo }) => `// npm i @fangorn-network/sdk viem
+import { Fangorn } from '@fangorn-network/sdk';
+import { generatePrivateKey } from 'viem/accounts';
+
+// Reading signs nothing, so any key will do.
+const fangorn = Fangorn.create({ privateKey: generatePrivateKey(), storage: { signedUrl: {} } });
+const { contents } = await fangorn.readRepo('${wallet}', '${repo}');
+for (const r of contents.records) console.log(r.id, r.type, r.payload);`],
+];
+
+const CODE_NOTE = {
+  http: 'Public, no key. Each result names its publisher, repo and record; a file’s payload links to it.',
+  js: 'Works from a browser or a server: the app answers any origin.',
+  sdk: 'Reads one repo from Base Sepolia and IPFS, with no Fangorn server in between. No search: that’s what your app adds.',
+};
+
+function UseFromCode({ app, wallet, repos }) {
+  const [tab, setTab] = useState('http');
+  const [, , code] = CODE.find(([k]) => k === tab);
+  const repo = repos?.[0]?.repo ?? 'my-data';
+  return (
+    <section className={styles.appCard} aria-label="Use it from code">
+      <div className={styles.appCardHead}>
+        <span className={styles.colTitle}>Use it from code</span>
+      </div>
+      <div className={styles.agentChoices} role="group" aria-label="How">
+        {CODE.map(([k, label]) => (
+          <button key={k} type="button" className={styles.ghostBtnSm} aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </div>
+      {app ? <Cmd text={code({ url: app.url, wallet, repo })} label="Copy" /> : <div className={styles.cmd}><pre><Skeleton width="80%" /></pre></div>}
+      <p className={styles.controlNote}>{CODE_NOTE[tab]}</p>
     </section>
   );
 }
@@ -564,6 +612,8 @@ export default function Home({ path = [] }) {
       </header>
 
       <AppCard app={app} error={appError} onRetry={refreshMe} />
+
+      {!appError && <UseFromCode app={app} wallet={wallet} repos={repos} />}
 
       <YourApps wallet={wallet} repos={repos} />
 
