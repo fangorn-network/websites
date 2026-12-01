@@ -39,4 +39,10 @@ assert.equal((await m.reserve({ commits: 500, bytes: 0 })).ok, true);
 t = new Date('2027-06-01T00:00:00Z');
 s = await m.state();
 assert.deepEqual([s.plan, s.used.commits, s.month], ['free', 0, '2027-06']);
+
+// a comped account is pro without paying, for state and reserve alike
+assert.equal(planOf({}, t, 'pro'), 'pro');
+assert.equal((await m.state({ comp: 'pro' })).plan, 'pro');
+assert.deepEqual(await m.reserve({ commits: 500, bytes: 0 }, { comp: 'pro' }), { ok: true, plan: 'pro' });
+assert.equal((await m.state()).plan, 'free');
 console.log('meter ok');

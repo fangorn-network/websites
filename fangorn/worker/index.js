@@ -32,7 +32,7 @@
 // Bindings: ASSETS; KV GRANTS and DEPLOYS; Durable Object METER (class Meter: each account's usage and plan); service
 // POOL (westmarch-pool). Vars: PRIVY_APP_ID, PAY_TO (Fangorn's treasury: plan and pay-as-you-go payments, and Fangorn's
 // side of each split), X402_NETWORK (default eip155:8453, Base), X402_FACILITATOR (default PayAI), FEE_BPS (1000),
-// BASE_RPC_URL?, REGISTRY_URL?, DEPLOYMENT? (JSON: another deployment of Base Sepolia, e.g. a local sandbox chain).
+// BASE_RPC_URL?, REGISTRY_URL?, COMP_ADDRESSES? (testnet: pro without paying, see compOf), DEPLOYMENT? (JSON: another deployment of Base Sepolia, e.g. a local sandbox chain).
 // Sandbox only (never production, only on localhost): SANDBOX_KEYS (JSON { name: private key }) signs in place of Privy,
 // and POST /api/dev/token { who } issues those names' Fangorn tokens. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY, POOL_ADMIN_TOKEN (the pool's ADMIN_TOKEN), SPLITS_KEY
 // (makes owners' splits on Base; a few cents of gas each), GITHUB_TOKEN (for /api/deploy).
@@ -67,8 +67,8 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 /** Each account's usage and plan (worker/meter.js), one per address. */
 export class Meter extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.m = meter(ctx.storage); }
-  state() { return this.m.state(); }
-  reserve(n) { return this.m.reserve(n); }
+  state(o) { return this.m.state(o); }
+  reserve(n, o) { return this.m.reserve(n, o); }
   release(n) { return this.m.release(n); }
   landed() { return this.m.landed(); }
   paid(p) { return this.m.paid(p); }
@@ -142,7 +142,19 @@ function localCaller(env, req) {
   return { address, wallet: `local:${address.toLowerCase()}`, user: `local:${address.toLowerCase()}` };
 }
 
-const meterOf = (env) => (address) => env.METER.get(env.METER.idFromName(address.toLowerCase()));
+// COMP_ADDRESSES: comma-separated addresses that get the pro plan without paying, to test paid flows. Testnet only:
+// ignored unless payments are on Base Sepolia (X402_NETWORK eip155:84532) and outside production.
+const TESTNET = 'eip155:84532';
+const compOf = (env, address) => env.COMP_ADDRESSES && env.X402_NETWORK === TESTNET && env.ENVIRONMENT !== 'production'
+  && env.COMP_ADDRESSES.toLowerCase().split(/[\s,]+/).includes(address.toLowerCase()) ? 'pro' : undefined;
+const meterOf = (env) => (address) => {
+  const stub = env.METER.get(env.METER.idFromName(address.toLowerCase())), comp = compOf(env, address);
+  if (!comp) return stub;
+  return {
+    state: () => stub.state({ comp }), reserve: (n) => stub.reserve(n, { comp }),
+    release: (n) => stub.release(n), landed: () => stub.landed(), paid: (p) => stub.paid(p), subscribe: (p) => stub.subscribe(p),
+  };
+};
 // A real pool (POOL + POOL_ADMIN_TOKEN) wins, also locally (`pnpm run local:pool`); LOCAL_MOCKS without one is the mock.
 const mockPool = (env) => Boolean(env.LOCAL_MOCKS) && env.ENVIRONMENT !== 'production' && !(env.POOL && env.POOL_ADMIN_TOKEN);
 const poolFrom = (env) => {
