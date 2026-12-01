@@ -17,7 +17,7 @@ let next = () => json({ cids: { a: 'bafy' }, txHash: '0xt', via: { app: 'u-x' } 
 const ctx = {
   registry, json,
   publish: async (token, body, req) => { published.push({ token, body, payment: req.headers.get('payment-signature') }); return next(); },
-  me: async (token) => ({ address: '0xme', plan: 'free', paidThrough: null, month: '2026-11', usage: { commits: 3 }, limits: { commits: 100 }, payments: [], apps: [{ name: 'u-x', mcp: 'https://m', config: { follow: ['0xme/*'], paused: false } }] }),
+  me: async (token) => ({ address: '0xme', plan: 'free', paidThrough: null, month: '2026-11', usage: { commits: 3 }, limits: { commits: 1000 }, payments: [], apps: [{ name: 'u-x', mcp: 'https://m', config: { follow: ['0xme/*'], paused: false } }] }),
 };
 const rpc = async (method, params, token) => (await (await mcp(new Request('https://fangorn.network/mcp', { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify({ jsonrpc: '2.0', id: 7, method, params }) }), ctx)).json());
 

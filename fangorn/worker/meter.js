@@ -3,7 +3,7 @@
 // both slip under the quota; a failed forward gives them back.
 //
 // Plans (placeholders until measured, see ../../pricing_3.md):
-//   free  100 commits and 50 MB a month
+//   free  1,000 commits and 50 MB a month (testnet; ~$6.40/user/month in gas on mainnet: lower it or split per network first)
 //   pro   10,000 commits and 5 GB a month, $9 a month, paid up front in USDC over x402 (months at a time)
 // Past the plan, a publish is paid for on its own (pay as you go): $0.01 a commit plus $0.05 a MB, at least $0.01.
 //
@@ -20,7 +20,7 @@ import { billOf, MARKUP } from './billing.js';
 
 export const MB = 1024 * 1024;
 export const PLANS = {
-  free: { commits: 100, bytes: 50 * MB, publishPerDay: 100 },
+  free: { commits: 1_000, bytes: 50 * MB, publishPerDay: 100 },
   pro: { commits: 10_000, bytes: 5 * 1024 * MB, publishPerDay: 1_000, usdMonth: 9 },
 };
 export const PRICES = { commit: 0.01, mb: 0.05, min: 0.01 };
