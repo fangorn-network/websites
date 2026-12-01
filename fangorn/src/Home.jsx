@@ -11,8 +11,9 @@ import { ensureSigner } from './signer';
 import { pay402 } from './x402';
 import { useApi, useApps, useRates, TopUp, RatesNote, NewAppDialog, AppLinks, appTitle, followSummary, localHeaders } from './Apps';
 
-// #/account: one screen. Your app (made at sign-in: worker/index.js POST /api/me/app), the command that connects
-// your agent to it, how to use it from code instead (HTTP or the SDK), the data in it, and your plan. Everything else (wallet, CLI, token) is in Settings.
+// #/account: one screen. Your app (made at sign-in: worker/index.js POST /api/me/app) in one card with three tabs:
+// connect your agent, publish, consume. Then your data, your other apps, and your plan. Code and billing detail are
+// folded away; everything else (wallet, CLI, token) is in Settings.
 // Testnet only for now: uploads are relayed (Fangorn pays the gas), so there's no wallet funding here.
 
 // The site's MCP server (publish, whoami, usage); from a dev server (localhost), the deployed one.
@@ -110,53 +111,6 @@ function useToken() {
   return { token, make, ...state };
 }
 
-function AppCard({ app, error, onRetry, tokens }) {
-  const [agent, setAgent] = useState('claude');
-  const { token, make: allowPublish, ...state } = tokens;
-
-  if (error) {
-    return (
-      <section className={styles.appCard}>
-        <p className={styles.formError} role="alert">Couldn’t set up your app. {error}</p>
-        <button className={styles.ghostBtnSm} type="button" onClick={onRetry}>Try again</button>
-      </section>
-    );
-  }
-
-  const [, , lines] = AGENTS.find(([k]) => k === agent);
-  const text = app ? lines(app.mcp, token).filter(Boolean).join('\n\n') : '';
-  return (
-    <section className={styles.appCard} aria-label="Your app">
-      <div className={styles.appCardHead}>
-        <span className={styles.colTitle}>Connect your agent</span>
-        {app ? (
-          <span className={styles.appStatus}>
-            <span className={`${styles.stateDot} ${app.config.paused ? styles.stateWarn : styles.stateGood}`} aria-hidden="true" />
-            {app.config.paused ? 'Paused' : 'Running'}
-          </span>
-        ) : <Skeleton width="5em" />}
-      </div>
-      <div className={styles.agentChoices} role="group" aria-label="Agent">
-        {AGENTS.map(([k, label]) => (
-          <button key={k} type="button" className={styles.ghostBtnSm} aria-pressed={agent === k} onClick={() => setAgent(k)}>{label}</button>
-        ))}
-      </div>
-      {app ? <Cmd text={text} label="Copy" /> : <div className={styles.cmd}><pre><Skeleton width="80%" /></pre></div>}
-      {token ? (
-        <p className={styles.controlNote}>Your agent can now publish too. This token is shown once; making a new one replaces it.</p>
-      ) : (
-        <div className={styles.appCardFoot}>
-          <span className={styles.controlNote}>That lets your agent search your data. To let it publish too:</span>
-          <button className={styles.ghostBtnSm} type="button" onClick={allowPublish} disabled={state.busy || !app}>
-            {state.busy ? 'Setting up…' : 'Allow publishing'}
-          </button>
-        </div>
-      )}
-      {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
-    </section>
-  );
-}
-
 // ── Publishing ──────────────────────────────────────────────────────────────
 
 // How to publish without the browser. With their Fangorn token, POST /api/publish (worker/gateway.js): Fangorn signs on
@@ -211,42 +165,6 @@ const PUBLISH_NOTE = {
   cli: 'For big folders. Use the key from Settings to publish as this account.',
 };
 
-function PublishFromCode({ wallet, repos, tokens }) {
-  const [tab, setTab] = useState('http');
-  const [, , code] = PUBLISH.find(([k]) => k === tab);
-  const repo = 'me';
-  const usesToken = tab === 'http' || tab === 'js';
-  return (
-    <section className={styles.appCard} aria-label="Publish from code">
-      <div className={styles.appCardHead}>
-        <span className={styles.colTitle}>Publish from code</span>
-      </div>
-      <p className={styles.colText}>
-        A record is <code>{'{ id, type, payload }'}</code> in a repo of yours. Records in <code>me</code> show up in your free app
-        within a minute. Any other repo needs an app that follows it (Your apps, billed by use). Apps can follow every repo with
-        a given name, from anyone, so publishing into a shared name is how you add to someone else’s app.
-      </p>
-      <div className={styles.agentChoices} role="group" aria-label="How">
-        {PUBLISH.map(([k, label]) => (
-          <button key={k} type="button" className={styles.ghostBtnSm} aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>
-        ))}
-      </div>
-      <Cmd text={code({ site: SITE, token: tokens.token, wallet, repo })} label="Copy" />
-      <p className={styles.controlNote}>{PUBLISH_NOTE[tab]}</p>
-      {usesToken && !tokens.token && (
-        <div className={styles.appCardFoot}>
-          <span className={styles.controlNote}>This needs your Fangorn token.</span>
-          <button className={styles.ghostBtnSm} type="button" onClick={tokens.make} disabled={tokens.busy}>
-            {tokens.busy ? 'Setting up…' : 'Make a token'}
-          </button>
-        </div>
-      )}
-      {usesToken && tokens.token && <p className={styles.controlNote}>Your token is filled in above. It’s shown once; making a new one replaces it.</p>}
-      {tokens.error && <p className={styles.formError} role="alert">{tokens.error}</p>}
-    </section>
-  );
-}
-
 // ── Without an agent ────────────────────────────────────────────────────────
 
 // The same data from code: the app's HTTP routes (westmarch src/indexer/index.js: /search, /view.json, public, CORS
@@ -275,22 +193,119 @@ const CODE_NOTE = {
   sdk: 'Reads one repo from Base Sepolia and IPFS, with no Fangorn server in between. No search: that’s what your app adds.',
 };
 
-function UseFromCode({ app, wallet, repos }) {
-  const [tab, setTab] = useState('http');
-  const [, , code] = CODE.find(([k]) => k === tab);
-  const repo = repos?.[0]?.repo ?? 'my-data';
+// ── Using it: connect, publish, consume ─────────────────────────────────────
+
+// One card, three tabs. Each shows the one thing most people need; the rest (code, other clients' details) is folded
+// away under "From code" / "More ways", since it's need to know.
+const USE_TABS = [['connect', 'Connect your agent'], ['publish', 'Publish'], ['consume', 'Consume']];
+
+/** A row of small choices (agent, language), one pressed. */
+function Choices({ items, value, onChange, label }) {
   return (
-    <section className={styles.appCard} aria-label="Use it from code">
-      <div className={styles.appCardHead}>
-        <span className={styles.colTitle}>Use it from code</span>
+    <div className={styles.agentChoices} role="group" aria-label={label}>
+      {items.map(([k, text]) => (
+        <button key={k} type="button" className={styles.ghostBtnSm} aria-pressed={value === k} onClick={() => onChange(k)}>{text}</button>
+      ))}
+    </div>
+  );
+}
+
+function TokenFoot({ tokens, needs }) {
+  if (tokens.token) return <p className={styles.controlNote}>Your token is filled in above. It’s shown once; making a new one replaces it.</p>;
+  return (
+    <div className={styles.appCardFoot}>
+      <span className={styles.controlNote}>{needs}</span>
+      <button className={styles.ghostBtnSm} type="button" onClick={tokens.make} disabled={tokens.busy}>{tokens.busy ? 'Setting up…' : 'Make a token'}</button>
+    </div>
+  );
+}
+
+function ConnectTab({ app, tokens }) {
+  const [agent, setAgent] = useState('claude');
+  const [, , lines] = AGENTS.find(([k]) => k === agent);
+  return (
+    <>
+      <Choices items={AGENTS} value={agent} onChange={setAgent} label="Agent" />
+      {app ? <Cmd text={lines(app.mcp, tokens.token).filter(Boolean).join('\n\n')} label="Copy" /> : <div className={styles.cmd}><pre><Skeleton width="80%" /></pre></div>}
+      {tokens.token
+        ? <p className={styles.controlNote}>Your agent can publish too now.</p>
+        : <TokenFoot tokens={tokens} needs="That lets it search your data. To let it publish too, add your token:" />}
+    </>
+  );
+}
+
+// Down to Your data, where files are added. A button, not an #anchor: the hash is the page's route.
+const toData = () => document.getElementById('your-data')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+function PublishTab({ wallet, tokens }) {
+  const [how, setHow] = useState('http');
+  const [, , code] = PUBLISH.find(([k]) => k === how);
+  return (
+    <>
+      <p className={styles.colText}>
+        Add files or a CSV to <code>me</code> under <button type="button" className={`${styles.linkBtn} ${styles.inlineLink}`} onClick={toData}>Your data</button>.
+        Your agent can search them about a minute later.
+      </p>
+      <details className={styles.more}>
+        <summary>From code</summary>
+        <Choices items={PUBLISH} value={how} onChange={setHow} label="How" />
+        <Cmd text={code({ site: SITE, token: tokens.token, wallet, repo: 'me' })} label="Copy" />
+        <p className={styles.controlNote}>{PUBLISH_NOTE[how]}</p>
+        {(how === 'http' || how === 'js') && <TokenFoot tokens={tokens} needs="This needs your Fangorn token." />}
+      </details>
+    </>
+  );
+}
+
+function ConsumeTab({ app, wallet }) {
+  const [how, setHow] = useState('js');
+  const [, , code] = CODE.find(([k]) => k === how);
+  const ways = CODE.filter(([k]) => k !== 'http');
+  return (
+    <>
+      <p className={styles.colText}>Your app’s search is public: anyone with the link can use it, no key.</p>
+      {app ? <Cmd text={`curl "${app.url}/search?q=guitar+tabs&k=5"`} label="Copy" /> : <div className={styles.cmd}><pre><Skeleton width="80%" /></pre></div>}
+      <details className={styles.more}>
+        <summary>More ways</summary>
+        <Choices items={ways} value={how} onChange={setHow} label="How" />
+        {app && <Cmd text={code({ url: app.url, wallet, repo: 'me' })} label="Copy" />}
+        <p className={styles.controlNote}>{CODE_NOTE[how]} {app && <>Every record: <code>{app.url}/view.json</code>.</>}</p>
+      </details>
+    </>
+  );
+}
+
+function UseCard({ app, error, onRetry, tokens, wallet }) {
+  const [tab, setTab] = useState('connect');
+  if (error) {
+    return (
+      <section className={styles.appCard}>
+        <p className={styles.formError} role="alert">Couldn’t set up your app. {error}</p>
+        <button className={styles.ghostBtnSm} type="button" onClick={onRetry}>Try again</button>
+      </section>
+    );
+  }
+  return (
+    <section className={styles.appCard} aria-label="Your app">
+      <div className={styles.useHead}>
+        <div className={`${styles.tabs} ${styles.useTabs}`} role="tablist" aria-label="Use your app">
+          {USE_TABS.map(([k, label]) => (
+            <button key={k} type="button" role="tab" aria-selected={tab === k} className={`${styles.tab} ${tab === k ? styles.tabOn : ''}`} onClick={() => setTab(k)}>{label}</button>
+          ))}
+        </div>
+        {app ? (
+          <span className={styles.appStatus}>
+            <span className={`${styles.stateDot} ${app.config.paused ? styles.stateWarn : styles.stateGood}`} aria-hidden="true" />
+            {app.config.paused ? 'Paused' : 'Running'}
+          </span>
+        ) : <Skeleton width="5em" />}
       </div>
-      <div className={styles.agentChoices} role="group" aria-label="How">
-        {CODE.map(([k, label]) => (
-          <button key={k} type="button" className={styles.ghostBtnSm} aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>
-        ))}
+      <div role="tabpanel">
+        {tab === 'connect' && <ConnectTab app={app} tokens={tokens} />}
+        {tab === 'publish' && <PublishTab wallet={wallet} tokens={tokens} />}
+        {tab === 'consume' && <ConsumeTab app={app} wallet={wallet} />}
       </div>
-      {app ? <Cmd text={code({ url: app.url, wallet, repo })} label="Copy" /> : <div className={styles.cmd}><pre><Skeleton width="80%" /></pre></div>}
-      <p className={styles.controlNote}>{CODE_NOTE[tab]}</p>
+      {tokens.error && <p className={styles.formError} role="alert">{tokens.error}</p>}
     </section>
   );
 }
@@ -327,7 +342,12 @@ function YourApps({ wallet, repos, me, onChanged }) {
           <TopUp rates={rates} onDone={changed} />
         </div>
       )}
-      <RatesNote rates={rates} />
+      {rates && (
+        <details className={styles.more}>
+          <summary>What apps cost</summary>
+          <RatesNote rates={rates} />
+        </details>
+      )}
       {error && <p className={styles.formError} role="alert">{error}</p>}
       {resuming.error && <p className={styles.formError} role="alert">{resuming.error}</p>}
       {!apps && !error && <p className={styles.pending} role="status">Loading…</p>}
@@ -756,20 +776,14 @@ export default function Home({ path = [] }) {
       <header className={styles.accountHeader}>
         <div>
           <h1 className={styles.h1}>Your app</h1>
-          <p className={styles.sub}>What you publish into “me” lands here, free, and your agent can search it.</p>
+          <p className={styles.sub}>Free search and an MCP server over your “me” repo.</p>
         </div>
         <button className={styles.ghostBtnSm} type="button" onClick={() => setSettings(true)}>Settings</button>
       </header>
 
-      <AppCard app={app} error={appError} onRetry={refreshMe} tokens={tokens} />
+      <UseCard app={app} error={appError} onRetry={refreshMe} tokens={tokens} wallet={wallet} />
 
-      {!appError && <PublishFromCode wallet={wallet} repos={repos} tokens={tokens} />}
-
-      {!appError && <UseFromCode app={app} wallet={wallet} repos={repos} />}
-
-      <YourApps wallet={wallet} repos={repos} me={me} onChanged={refreshMe} />
-
-      <section className={styles.section}>
+      <section className={styles.section} id="your-data">
         <div className={styles.toolbar}>
           {open != null ? (
             <div className={styles.repoHeading}>
@@ -799,6 +813,8 @@ export default function Home({ path = [] }) {
         {open != null && repos && !repo && !error && <p className={styles.accountNotice}>This repository isn’t in your account.</p>}
         {repo && <RepoView key={repo.repo} repo={repo} address={wallet} onAdd={() => setAdding({ repo: repo.repo })} />}
       </section>
+
+      <YourApps wallet={wallet} repos={repos} me={me} onChanged={refreshMe} />
 
       <PlanStrip me={me} />
 
