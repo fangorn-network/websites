@@ -129,6 +129,6 @@ assert.equal(fac.settled.length, 1);
   assert.equal((await meterOf(ME).state()).used.commits, before);
 }
 
-// without x402 set up: a plain 402 that says paying per publish isn't set up
-await assert.rejects(publish({ ...ctx, x402: null }, token, { repo: 'me', record: rec('r') }, post({})), (e) => e.status === 402 && /isn't set up/.test(e.message));
+// the free tier (no x402): past the allowance, a plain 402, and nothing to pay
+await assert.rejects(publish({ ...ctx, x402: null }, token, { repo: 'me', record: rec('r') }, post({})), (e) => e.status === 402 && /next month/.test(e.message));
 console.log('gateway ok');

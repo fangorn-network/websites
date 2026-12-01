@@ -19,6 +19,12 @@
 //
 // Every BILL_EVERY (the cron in wrangler.jsonc) apps besides personal ones are billed by use against their owners'
 // balances, and paused at $0 (worker/billing.js). BILLING_MARKUP overrides the markup over Cloudflare's prices.
+//
+// BILLING=metered turns all of that on: app balances and their bills, pay as you go past the free allowance, the pro
+// plan. Unset, the site is on the free tier: a personal app plus FREE_TIER_APPS (worker/apps.js) other app, no bills,
+// and no payment taken for infra (/api/balance and /api/plan refuse, publishes past the allowance wait for next month).
+// Infra costs real dollars, so staging (paid in testnet USDC) stays free tier; turn it on where payments are real.
+// App owners' own prices (selling an app's reads) work either way: that's their money, not ours.
 //   /api/apps …                          Fangorn token or Privy: their apps in the pool (worker/apps.js)
 //   GET    /apps/<name>/.well-known/agent-card.json   the app's agent card, bound in the registry when it's made (worker/cards.js)
 //   /apps/<name>/…                       a pooled app's own routes (/mcp, /search, /api.json…), for apps without a hostname
@@ -49,7 +55,7 @@ import { PrivyClient } from '@privy-io/node';
 import { deployedNetwork } from '@fangorn-network/westmarch/core/network';
 import { grants, appOf, reposOf, perDayOf, updateFor, MAX_BATCH, PER_DAY as PER_DAY_DEFAULT } from './grants.js';
 import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy.js';
-import { apps, route as appsRoute } from './apps.js';
+import { apps, route as appsRoute, FREE_TIER_APPS } from './apps.js';
 import { publish, receiptOf, personalName, personalConfig, ensurePersonal } from './gateway.js';
 import { meter, PLANS, MAX_MONTHS, usd } from './meter.js';
 import { billAll, ratesOf, MARKUP, MIN_BALANCE, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS } from './billing.js';
@@ -188,9 +194,10 @@ function wallFor(env, route, description) {
 }
 
 /** Gateway context for /api/publish and MCP publish. */
+const meteredOf = (env) => env.BILLING === 'metered';
 const gatewayOf = (env, ctx, path = '/api/publish', site) => ({
   grants: grants(env.GRANTS), meter: meterOf(env), pool: poolFrom(env), fetcher: fetch, site,
-  x402: wallFor(env, `POST ${path}`, 'one publish past your plan'), waitUntil: (p) => ctx?.waitUntil?.(p),
+  x402: meteredOf(env) ? wallFor(env, `POST ${path}`, 'one publish past your plan') : null, waitUntil: (p) => ctx?.waitUntil?.(p),
 });
 
 // The caller as a global grant, for publishing on their wallet: a Fangorn token as is, a Privy session resolved.
@@ -213,9 +220,7 @@ const appsOf = (env, site, req, ctx) => {
     },
     x402: pay, chain: chain(), site,
     balance: (address) => meterOf(env)(address).balance(),
-    billNow: (owner, name) => billOne(env, owner, name),
-    // FREE_APPS=1: apps without a balance. For testing on staging without paying; never production.
-    freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production',
+    ...(meteredOf(env) ? { billNow: (owner, name) => billOne(env, owner, name) } : { freeApps: true, perOwner: FREE_TIER_APPS }),
     ...(req && {
       bindCard: async (s) => bindCard(s, {
         site, publish: async (body) => publish(gatewayOf(env, ctx, '/api/publish', site), await whoOf(req, env), body, req, { unmetered: true }),
@@ -236,7 +241,7 @@ async function billOne(env, owner, name) {
 
 /** The cron: every app billed, those at $0 paused (worker/billing.js). */
 async function billing(env) {
-  if (!env.POOL || !env.POOL_ADMIN_TOKEN) return [];
+  if (!meteredOf(env) || !env.POOL || !env.POOL_ADMIN_TOKEN) return [];
   const out = await billAll({ pool: poolFrom(env), meterOf: meterOf(env), markup: markupOf(env), log: (m) => console.error(m) });
   for (const r of out.filter((r) => r.paused)) console.log(`billing: paused ${r.name} (${r.owner}): balance $${r.balance}`);
   return out;
@@ -244,6 +249,7 @@ async function billing(env) {
 
 /** POST /api/balance { usd }: a top-up, paid over x402; apps paused for want of balance resume. */
 async function topUp(req, env, address, body, site) {
+  if (!meteredOf(env)) throw fail(403, 'no payments here: this is the free tier');
   const amount = Number(body.usd);
   if (!Number.isFinite(amount) || amount < MIN_TOP_UP || amount > MAX_TOP_UP || Math.round(amount * 100) !== amount * 100) throw fail(400, `usd: $${MIN_TOP_UP} to $${MAX_TOP_UP}, in cents`);
   if (!env.PAY_TO) throw fail(503, 'payments are not set up yet');
@@ -278,6 +284,7 @@ async function me(env, address, site) {
 
 /** POST /api/plan { months }: the pro plan, paid up front over x402. Recorded only once the payment settled. */
 async function plan(req, env, address, body) {
+  if (!meteredOf(env)) throw fail(403, 'no payments here: this is the free tier');
   const months = Number(body.months ?? 1);
   if (!Number.isInteger(months) || months < 1 || months > MAX_MONTHS) throw fail(400, `months: 1 to ${MAX_MONTHS}`);
   if (!env.PAY_TO) throw fail(503, 'payments are not set up yet');
@@ -325,7 +332,7 @@ async function api(req, env, ctx, path) {
   }
   if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env), body);
   if (path === '/api/balance' && req.method === 'POST') return topUp(req, env, await callerOf(req, env), body, new URL(req.url).origin);
-  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, network: x402Of(env).network, feeBps: env.FEE_BPS != null ? Number(env.FEE_BPS) : FEE_BPS, freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production' });
+  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, network: x402Of(env).network, feeBps: env.FEE_BPS != null ? Number(env.FEE_BPS) : FEE_BPS, metered: meteredOf(env), ...(!meteredOf(env) && { freeApps: FREE_TIER_APPS }) });
   if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin, req, ctx), req.method, path, await callerOf(req, env), body));
   if (path === '/api/grants') {
     const who = await walletOf(privyOf(env), bearer(req));
@@ -396,7 +403,7 @@ async function health(env) {
     configured: {
       privy: Boolean(env.PRIVY_APP_ID && env.PRIVY_APP_SECRET && env.PRIVY_PRIVATE_KEY), pool: Boolean(env.POOL && env.POOL_ADMIN_TOKEN),
       meter: Boolean(env.METER), grants: Boolean(env.GRANTS), splits: Boolean(env.SPLITS_KEY), payTo: Boolean(env.PAY_TO),
-      billing: { markup: markupOf(env), freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production' },
+      billing: { metered: meteredOf(env), markup: markupOf(env) },
     },
   };
 }

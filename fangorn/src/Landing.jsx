@@ -95,22 +95,12 @@ export default function Landing() {
 
       <section className={styles.section} id="pricing">
         <h2 className={styles.h2}>Publishing API pricing</h2>
-        <p className={styles.sectionSub}>These limits apply to the publishing API. Searching Explore is free.</p>
+        <p className={styles.sectionSub}>Publishing is pay as you go. Searching Explore is free.</p>
         <div className={styles.plans}>
-          <article className={styles.card}>
-            <h3 className={styles.cardTitle}>Free</h3>
-            <p className={styles.price}>$0 <span>/ month</span></p>
-            <p className={styles.cardBody}>100 publishes and 50 MB per month.</p>
-          </article>
-          <article className={styles.card}>
-            <h3 className={styles.cardTitle}>Pro</h3>
-            <p className={styles.price}>$9 <span>/ month</span></p>
-            <p className={styles.cardBody}>10,000 publishes and 5 GB per month.</p>
-          </article>
           <article className={styles.card}>
             <h3 className={styles.cardTitle}>Pay as you go</h3>
             <p className={styles.price}>$0.01 <span>/ publish</span></p>
-            <p className={styles.cardBody}>Plus $0.05 per MB beyond your plan. Pay in USDC.</p>
+            <p className={styles.cardBody}>Plus $0.05 per MB. Pay in USDC.</p>
           </article>
         </div>
       </section>
