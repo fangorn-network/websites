@@ -313,7 +313,7 @@ async function api(req, env, ctx, path) {
   }
   if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env), body);
   if (path === '/api/balance' && req.method === 'POST') return topUp(req, env, await callerOf(req, env), body, new URL(req.url).origin);
-  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production' });
+  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, network: x402Of(env).network, freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production' });
   if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin), req.method, path, await callerOf(req, env), body));
   if (path === '/api/grants') {
     const who = await walletOf(privyOf(env), bearer(req));

@@ -321,7 +321,7 @@ function YourApps({ wallet, repos, me, onChanged }) {
       {me && (
         <div className={styles.balanceRow}>
           <div>
-            <span className={styles.colTitle}>Balance {me.balance < 0 ? `-$${(-me.balance).toFixed(2)}` : `$${me.balance.toFixed(2)}`}</span>
+            <span className={styles.colTitle}>App balance {me.balance < 0 ? `-$${(-me.balance).toFixed(2)}` : `$${me.balance.toFixed(2)}`}</span>
             <span className={styles.controlNote}>{spent > 0 ? ` · $${spent.toFixed(2)} spent on apps this month` : ' · for apps besides your personal one'}</span>
           </div>
           <TopUp rates={rates} onDone={changed} />
