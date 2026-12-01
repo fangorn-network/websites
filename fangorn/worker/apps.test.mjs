@@ -7,6 +7,7 @@ import { poolOf } from './pool.js';
 import { fakePool } from './testing.mjs';
 
 const A = '0x7699006DAD0cC3d9b898F5362E8f11e8d8C89930', ME = '0xabc0000000000000000000000000000000000001', YOU = '0x2222222222222222222222222222222222222222';
+const a_ = A.toLowerCase(); // follow rules are stored with the publisher lowercased
 const SPLIT = '0x5911111111111111111111111111111111111111';
 const fp = fakePool({ apps: { 'taken-sepolia': { owner: YOU, config: { network: 'baseSepolia', follow: [`${A}/x`] } } } });
 const plans = { [ME]: 'free', [YOU]: 'pro' };
@@ -15,13 +16,15 @@ const ctx = {
   pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }), plan: async (o) => plans[o] ?? 'free',
   payToFor: async (o) => { splitsAsked.push(o); return { payTo: SPLIT }; }, x402: { network: 'eip155:8453', facilitator: 'https://facilitator.payai.network' },
   chain: { headOf: async (_n, pub, repo) => repo !== 'nothing' }, perOwner: 2,
+  balance: async (o) => balances[o] ?? 0, billNow: async (o, n) => { billed.push(n); },
 };
+const balances = { [ME]: 10, [YOU]: 10 }, billed = [];
 const a = apps(ctx);
 
 // create: the pool name, owned by the caller, at fangorn.network/apps/<name> until it has a hostname
 const made = await a.create(ME, { name: 'kelp', network: 'baseSepolia', follow: `${A}/kelp`, title: 'Kelp surveys' });
 assert.deepEqual([made.name, made.url, made.mcp, made.personal], ['kelp-sepolia', 'https://fangorn.network/apps/kelp-sepolia', 'https://fangorn.network/apps/kelp-sepolia/mcp', false]);
-assert.deepEqual(fp.apps['kelp-sepolia'].config, { name: 'Kelp surveys', network: 'baseSepolia', follow: [`${A}/kelp`] });
+assert.deepEqual(fp.apps['kelp-sepolia'].config, { name: 'Kelp surveys', network: 'baseSepolia', follow: [`${a_}/kelp`] });
 assert.equal(fp.apps['kelp-sepolia'].owner, ME);
 
 for (const [input, status, why] of [
@@ -34,6 +37,15 @@ for (const [input, status, why] of [
   [{ name: 'raw', x402: { payTo: ME, routes: {} } }, 400, /set prices/],
   [{ name: 'priced', prices: { 'GET /secret': '$1' } }, 400, /can price/], [{ name: 'priced', prices: { 'GET /search': '1 dollar' } }, 400, /price like/],
 ]) await assert.rejects(a.create(ME, { network: 'baseSepolia', follow: `${A}/kelp`, ...input }), (e) => e.status === status && why.test(e.message), JSON.stringify(input));
+
+// follow rules beyond one repo: a publisher's everything, a name from anyone, prefixes. Only a single named repo has to
+// exist already; rules are taken as given (they're for repos to come too).
+const ruled = await a.create(YOU, { name: 'rules', network: 'baseSepolia', follow: [`${A}/*`, '*/kelp-surveys', 'nothing', `${A}/lb-*`, 'eonet-*', 'kelp-surveys'] });
+assert.deepEqual(ruled.config.follow, [`${a_}/*`, 'kelp-surveys', 'nothing', `${a_}/lb-*`, 'eonet-*']);
+for (const [follow, why] of [
+  ['*', /every repo/], ['*/*', /every repo/], ['ab*', /at least 3/], ['0x12/kelp', /0x address/], [`${A}/a b`, /repo name/], ['/^x/', /0x address/],
+]) await assert.rejects(a.create(YOU, { name: 'bad-rule', network: 'baseSepolia', follow: [follow] }), (e) => e.status === 400 && why.test(e.message), follow);
+await a.remove(YOU, 'rules-sepolia');
 
 // publishing within the plan, and prices: x402 to the owner's split on Base
 const sold = await a.create(ME, { name: 'sold', network: 'baseSepolia', follow: `${A}/kelp`, publishPerDay: 50, prices: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
@@ -61,7 +73,7 @@ assert.equal(fp.apps['sold-sepolia'].config.x402, undefined);
 
 // the CLI's PUT: create-or-update by pool name; the network must match the name
 await route(a, 'PUT', '/api/apps/kelp-sepolia', ME, { network: 'baseSepolia', follow: [`${A}/kelp`, `${A}/kelp2`] });
-assert.deepEqual(fp.apps['kelp-sepolia'].config.follow, [`${A}/kelp`, `${A}/kelp2`]);
+assert.deepEqual(fp.apps['kelp-sepolia'].config.follow, [`${a_}/kelp`, `${a_}/kelp2`]);
 await assert.rejects(route(a, 'PUT', '/api/apps/kelp-sepolia', ME, { network: 'base', follow: [`${A}/kelp`] }), /on baseSepolia/);
 await assert.rejects(route(a, 'PUT', '/api/apps/u-abc-sepolia', ME, { network: 'baseSepolia', follow: [`${A}/kelp`] }), /personal/);
 
@@ -81,11 +93,25 @@ await assert.rejects(a.update(ME, 'u-abc0000000-sepolia', { follow: [`${A}/x`] }
 assert.equal(routesOf({}), null);
 console.log('apps ok');
 
-// named apps are on Pro: free gets the personal app only (unless appsPerPlan says otherwise)
+// free is the personal app: any other app needs a balance (worker/billing.js), to make or to resume
 {
-  const strict = apps({ ...ctx, perOwner: undefined });
-  await assert.rejects(strict.create(ME, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 403 && e.body?.upgrade === true);
-  const loose = apps({ ...ctx, perOwner: undefined, appsPerPlan: { free: 5 } });
-  assert.equal((await loose.create(ME, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'freebie-sepolia');
+  const broke = '0x3333333333333333333333333333333333333333';
+  const a2 = apps({ ...ctx, perOwner: undefined });
+  await assert.rejects(a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 403 && e.body?.topUp === true && /top up/.test(e.message));
+  balances[broke] = 0.5;
+  await assert.rejects(a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.body?.topUp === true);
+  assert.equal((await apps({ ...ctx, freeApps: true }).create(broke, { name: 'tester', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'tester-sepolia');
+  balances[broke] = 5;
+  const made2 = await a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` });
+  assert.equal(made2.name, 'freebie-sepolia');
+  await a2.update(broke, 'freebie-sepolia', { paused: true });
+  balances[broke] = -0.01; // billed below zero while paused: no resuming until topped up
+  await assert.rejects(a2.update(broke, 'freebie-sepolia', { paused: false }), (e) => e.body?.topUp === true);
+  await assert.rejects(a2.action(broke, 'freebie-sepolia', 'resume'), (e) => e.body?.topUp === true);
+  balances[broke] = 2;
+  assert.equal((await a2.update(broke, 'freebie-sepolia', { paused: false })).config.paused, false);
+  // removing takes the last bill first
+  await a2.remove(broke, 'freebie-sepolia');
+  assert.ok(billed.includes('freebie-sepolia'));
   console.log('apps per plan ok');
 }

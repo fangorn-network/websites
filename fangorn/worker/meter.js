@@ -11,6 +11,12 @@
 //   account          { plan, paidThrough }   paidThrough: ISO date; past it, the plan is free again
 //   usage:<YYYY-MM>  { commits, bytes, paid: { commits, bytes, usd }, txs }
 //   payments         the last 100: [{ at, kind, usd, tx, network, commits?, bytes?, months? }]
+//   balance          USD prepaid for apps besides the personal one (worker/billing.js); may dip below 0 by one bill
+//   app:<name>       billing's last look at that app: { since, totals, at }
+//   spend:<YYYY-MM>  { <app name>: USD } charged this month
+//   stopped          [app names] paused for want of balance, to resume on a top-up
+
+import { billOf, MARKUP } from './billing.js';
 
 export const MB = 1024 * 1024;
 export const PLANS = {
@@ -45,8 +51,39 @@ export function meter(storage, { plans = PLANS, now = () => new Date() } = {}) {
     /** → { plan, paidThrough, month, used: { commits, bytes, paid }, limits, payments } */
     async state({ comp } = {}) {
       const account = (await storage.get('account')) ?? {}, plan = planOf(account, now(), comp);
-      return { plan, paidThrough: account.paidThrough ?? null, month: monthOf(now()), used: await usage(), limits: plans[plan], payments: (await storage.get('payments')) ?? [] };
+      return {
+        plan, paidThrough: account.paidThrough ?? null, month: monthOf(now()), used: await usage(), limits: plans[plan], payments: (await storage.get('payments')) ?? [],
+        balance: round6((await storage.get('balance')) ?? 0), spend: (await storage.get(`spend:${monthOf(now())}`)) ?? {}, stopped: (await storage.get('stopped')) ?? [],
+      };
     },
+    /** Adds a settled top-up to the balance. → { balance, stopped }: the apps paused for want of balance, to resume. */
+    async topUp({ usd: amount, tx, network }) {
+      const balance = round6(((await storage.get('balance')) ?? 0) + amount);
+      await storage.put('balance', balance);
+      await log({ kind: 'topup', usd: amount, tx, network });
+      return { balance, stopped: (await storage.get('stopped')) ?? [] };
+    },
+    async balance() { return round6((await storage.get('balance')) ?? 0); },
+    /** Charges an app for its usage since the last look (worker/billing.js billOf). → { charge, balance } */
+    async billApp(name, usage, { markup = MARKUP } = {}) {
+      const { charge, next } = billOf(await storage.get(`app:${name}`), usage, now().getTime(), markup);
+      await storage.put(`app:${name}`, next);
+      const balance = round6(((await storage.get('balance')) ?? 0) - charge);
+      if (charge > 0) {
+        await storage.put('balance', balance);
+        const key = `spend:${monthOf(now())}`, spend = (await storage.get(key)) ?? {};
+        await storage.put(key, { ...spend, [name]: round6((spend[name] ?? 0) + charge) });
+      }
+      return { charge, balance };
+    },
+    /** Marks an app paused for want of balance (or not). */
+    async stopped(name, on) {
+      const list = new Set((await storage.get('stopped')) ?? []);
+      if (on) list.add(name); else list.delete(name);
+      await storage.put('stopped', [...list]);
+    },
+    /** An app removed: its last look goes (its final bill was taken first). */
+    async forget(name) { await storage.delete(`app:${name}`); await this.stopped(name, false); },
     /**
      * Counts a call's commits and bytes against the plan if they fit: → { ok: true, plan } and they're counted, or
      * { ok: false, plan, due } (USD, pay as you go) and nothing is counted.

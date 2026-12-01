@@ -1269,3 +1269,51 @@ details > summary.h2 { cursor: pointer; }
 .appLinks .inlineValue { flex-wrap: wrap; gap: 8px; }
 
 .upgradeBox { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+
+/* New app: follow rules for anyone's repos (Apps.jsx RuleBuilder), and the ones added so far. */
+.ruleBuilder { display: grid; gap: 8px; }
+.ruleBuilder .agentChoices { margin: 0; }
+.ruleList {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.ruleList li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--text);
+  padding: 6px 10px;
+  background: var(--s2);
+  border: 1px solid var(--line2);
+}
+.linkBtn {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--sub);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.linkBtn:hover:not(:disabled) { color: var(--hi); }
+
+/* Your apps: the balance apps run on, and its top-up buttons. */
+.balanceRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  background: var(--s2);
+  border: 1px solid var(--line2);
+}
+.topUp { display: grid; gap: 4px; }

@@ -3,6 +3,7 @@
 //
 // A publisher is a wallet, the same one in the browser and in the CLI (the user
 // exports the Privy key into `fangorn init`).
+import { refusalOf } from './x402.js';
 import { useCallback, useEffect, useState } from 'react';
 import { createWalletClient, formatLog, http, numberToHex, pad, parseEventLogs, toEventSelector } from 'viem';
 import { getLogsInWindows } from '@fangorn-network/sdk/lib/contracts/logs.js';
@@ -312,7 +313,7 @@ const base64Of = (blob) => new Promise((resolve, reject) => {
   r.readAsDataURL(blob);
 });
 
-/** A publish past the free plan: the page offers the upgrade. */
+/** A publish past the free allowance, with no way to pay given. `price`: what that one call costs ("$0.01"). */
 export class PlanUsedError extends Error {}
 
 /**
@@ -320,15 +321,25 @@ export class PlanUsedError extends Error {}
  * the signed-in person: their wallet signs, Fangorn pays the gas, their personal app indexes it. Metered against their
  * plan. Each file is its own call (its bytes become payload.src); rows go RELAY_ROWS at a time. → { count }
  */
-export async function relayPublish(getAccessToken, { repo, records }, onStep = () => {}, extraHeaders = {}) {
+// Past the free allowance each call answers 402 with its price: `pay(res, price)` → the payment's headers (src/x402.js
+// pay402), or null to stop. The call is then sent again with them, so an upload carries on where it was.
+export async function relayPublish(getAccessToken, { repo, records }, onStep = () => {}, extraHeaders = {}, { pay } = {}) {
+  const post = async (body, headers = {}) => fetch('/api/publish', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${await getAccessToken()}`, ...extraHeaders, ...headers },
+    body: JSON.stringify(body),
+  });
   const send = async (body) => {
-    const res = await fetch('/api/publish', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${await getAccessToken()}`, ...extraHeaders },
-      body: JSON.stringify(body),
-    });
+    let res = await post(body);
+    if (res.status === 402) {
+      const { price } = await res.clone().json().catch(() => ({}));
+      if (!pay) throw Object.assign(new PlanUsedError(`This month's free publishes are used up. Each publish past them costs ${price ?? 'a little'} in USDC.`), { price });
+      const headers = await pay(res, price);
+      if (!headers) throw new Error('Cancelled.');
+      res = await post(body, headers);
+      if (res.status === 402) throw new Error(`The payment didn’t go through: ${await refusalOf(res) ?? 'the facilitator refused it'}.`);
+    }
     const out = await res.json().catch(() => ({}));
-    if (res.status === 402) throw new PlanUsedError("This month's free publishes are used up. Upgrade to keep publishing.");
     if (!res.ok) throw new Error(out.error || `Publishing failed (${res.status}).`);
     return out;
   };
