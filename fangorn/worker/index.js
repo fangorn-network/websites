@@ -20,6 +20,7 @@
 // Every BILL_EVERY (the cron in wrangler.jsonc) apps besides personal ones are billed by use against their owners'
 // balances, and paused at $0 (worker/billing.js). BILLING_MARKUP overrides the markup over Cloudflare's prices.
 //   /api/apps …                          Fangorn token or Privy: their apps in the pool (worker/apps.js)
+//   GET    /apps/<name>/.well-known/agent-card.json   the app's agent card, bound in the registry when it's made (worker/cards.js)
 //   /apps/<name>/…                       a pooled app's own routes (/mcp, /search, /api.json…), for apps without a hostname
 //
 // Per-app grants, as before (an app asks a person once, at #/connect):
@@ -52,6 +53,7 @@ import { publish, receiptOf, personalName, personalConfig, ensurePersonal } from
 import { meter, PLANS, MAX_MONTHS, usd } from './meter.js';
 import { billAll, ratesOf, MARKUP, MIN_BALANCE, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS } from './billing.js';
 import { poolOf } from './pool.js';
+import { cardFor, cardPathOf, bindCard } from './cards.js';
 import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
 import { splits, FEE_BPS } from './splits.js';
 import { mcp } from './mcp.js';
@@ -190,7 +192,14 @@ const gatewayOf = (env, ctx, path = '/api/publish', site) => ({
   x402: wallFor(env, `POST ${path}`, 'one publish past your plan'), waitUntil: (p) => ctx?.waitUntil?.(p),
 });
 
-const appsOf = (env, site) => {
+// The caller as a global grant, for publishing on their wallet: a Fangorn token as is, a Privy session resolved.
+const whoOf = async (req, env) => {
+  const local = localCaller(env, req), t = bearer(req);
+  return local ? { kind: 'global', ...local } : t && !t.startsWith('fgn_') ? { kind: 'global', ...await walletOf(privyOf(env), t) } : t;
+};
+
+// `req`/`ctx`: the caller's request, so a new app's agent card can be bound on their wallet. Without them, no cards.
+const appsOf = (env, site, req, ctx) => {
   const pay = x402Of(env);
   let made;
   return apps({
@@ -206,6 +215,11 @@ const appsOf = (env, site) => {
     billNow: (owner, name) => billOne(env, owner, name),
     // FREE_APPS=1: apps without a balance. For testing on staging without paying; never production.
     freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production',
+    ...(req && {
+      bindCard: async (s) => bindCard(s, {
+        site, publish: async (body) => publish(gatewayOf(env, ctx, '/api/publish', site), await whoOf(req, env), body, req, { unmetered: true }),
+      }),
+    }),
   });
 };
 
@@ -305,16 +319,13 @@ async function api(req, env, ctx, path) {
   }
   if (path === '/api/publish' && req.method === 'POST') {
     // A Fangorn token, or the account page's signed-in session (a Privy access token): the same global grant either way.
-    const t = bearer(req);
-    const local = localCaller(env, req);
-    const who = local ? { kind: 'global', ...local } : t && !t.startsWith('fgn_') ? { kind: 'global', ...await walletOf(privyOf(env), t) } : t;
-    try { return withCors(await publish(gatewayOf(env, ctx, '/api/publish', new URL(req.url).origin), who, body, req)); }
+    try { return withCors(await publish(gatewayOf(env, ctx, '/api/publish', new URL(req.url).origin), await whoOf(req, env), body, req)); }
     catch (e) { if (e.status === 402) return json({ error: e.message, ...e.body }, 402); throw e; }
   }
   if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env), body);
   if (path === '/api/balance' && req.method === 'POST') return topUp(req, env, await callerOf(req, env), body, new URL(req.url).origin);
   if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, network: x402Of(env).network, freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production' });
-  if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin), req.method, path, await callerOf(req, env), body));
+  if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin, req, ctx), req.method, path, await callerOf(req, env), body));
   if (path === '/api/grants') {
     const who = await walletOf(privyOf(env), bearer(req));
     if (req.method === 'POST') return json({ token: await store.issue(who, appOf(body.app), reposOf(body.repos), perDayOf(body.perDay)), address: who.address });
@@ -412,6 +423,12 @@ export default {
           me: async (token) => me(env, await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env), url.origin),
           json,
         });
+      }
+      // A pooled app's agent card, made here from its config (the pool doesn't serve one).
+      const carded = req.method === 'GET' && cardPathOf(path);
+      if (carded && ((env.POOL && env.POOL_ADMIN_TOKEN) || mockPool(env))) {
+        const card = cardFor(await poolFrom(env).get(carded), { site: url.origin, network: signingNetwork(env) });
+        return withCors(card ? json(card) : json({ error: `${carded} has no agent card` }, 404));
       }
       // A pooled app's routes under this site, for apps without a hostname of their own.
       if (/^\/apps\/[a-z0-9-]+(\/|$)/.test(path)) {

@@ -205,7 +205,7 @@ fangorn push`],
 ];
 
 const PUBLISH_NOTE = {
-  http: 'Fangorn signs as your wallet and pays the gas, counted against your plan. Any repo name works: a new one is made on first publish.',
+  http: 'Fangorn signs as your wallet and pays the gas, counted against your plan. “me” goes to your free app; any other repo needs an app that follows it.',
   js: 'Run it on a server: the token can publish as you. Revoke it in Settings.',
   sdk: 'For scripts that hold their own key. Use the key from Settings to publish as this account.',
   cli: 'For big folders. Use the key from Settings to publish as this account.',
@@ -214,7 +214,7 @@ const PUBLISH_NOTE = {
 function PublishFromCode({ wallet, repos, tokens }) {
   const [tab, setTab] = useState('http');
   const [, , code] = PUBLISH.find(([k]) => k === tab);
-  const repo = repos?.[0]?.repo ?? 'kelp-surveys';
+  const repo = 'me';
   const usesToken = tab === 'http' || tab === 'js';
   return (
     <section className={styles.appCard} aria-label="Publish from code">
@@ -222,9 +222,9 @@ function PublishFromCode({ wallet, repos, tokens }) {
         <span className={styles.colTitle}>Publish from code</span>
       </div>
       <p className={styles.colText}>
-        A record is <code>{'{ id, type, payload }'}</code> in a repo of yours. It shows up in your app within a minute, and in any
-        other app that follows it: apps can follow every repo with a given name, from anyone, so publishing into a shared name
-        is how you add to someone else’s app.
+        A record is <code>{'{ id, type, payload }'}</code> in a repo of yours. Records in <code>me</code> show up in your free app
+        within a minute. Any other repo needs an app that follows it (Your apps, billed by use). Apps can follow every repo with
+        a given name, from anyone, so publishing into a shared name is how you add to someone else’s app.
       </p>
       <div className={styles.agentChoices} role="group" aria-label="How">
         {PUBLISH.map(([k, label]) => (
@@ -546,7 +546,8 @@ function AddDataModal({ onClose, target, wallet, repos, onDone }) {
   const { signers, getAccessToken, wallet: signer } = useAuth();
   const [quote, setQuote] = useState(null); // { price, answer(yes) } while asking whether to pay past the allowance
   const [file, setFile] = useState(null); // { records, columns } | { error }
-  const [choice, setChoice] = useState(target ?? (repos?.[0]?.repo ?? ''));
+  const [choice, setChoice] = useState(target ?? 'me');
+  const choices = ['me', ...(repos ?? []).map((r) => r.repo).filter((r) => r !== 'me')];
   const [name, setName] = useState('');
   const [step, setStep] = useState(null);
   const [error, setError] = useState(null);
@@ -664,17 +665,16 @@ function AddDataModal({ onClose, target, wallet, repos, onDone }) {
         {unnamed && <div className={styles.formError}>Every file needs a name.</div>}
       </Field>
       <Field label="Repository">
-        {repos?.length > 0 && (
-          <select className={styles.input} value={choice} onChange={(event) => setChoice(event.target.value)} disabled={!!step} aria-label="Repository">
-            {repos.map((r) => <option key={r.repo} value={r.repo}>{r.repo}</option>)}
-            <option value="">New repository…</option>
-          </select>
-        )}
+        <select className={styles.input} value={choice} onChange={(event) => setChoice(event.target.value)} disabled={!!step} aria-label="Repository">
+          {choices.map((r) => <option key={r} value={r}>{r === 'me' ? 'me (your free app)' : r}</option>)}
+          <option value="">New repository…</option>
+        </select>
         {!choice && <>
           <input className={styles.input} value={name} onChange={(event) => setName(event.target.value.toLowerCase())} placeholder="my-notes" aria-label="New repository name" disabled={!!step} />
           <div className={styles.pending}>Lowercase letters, numbers, dots, dashes and underscores.</div>
         </>}
         {choice && <div className={styles.pending}>Records with the same name replace the old ones.</div>}
+        {repo !== 'me' && <div className={styles.pending}>Only “me” is in your free app. To publish into {repo || 'another repo'}, one of your apps has to follow it.</div>}
       </Field>
     </Modal>
   );
@@ -756,7 +756,7 @@ export default function Home({ path = [] }) {
       <header className={styles.accountHeader}>
         <div>
           <h1 className={styles.h1}>Your app</h1>
-          <p className={styles.sub}>Everything you publish lands here, and your agent can search it.</p>
+          <p className={styles.sub}>What you publish into “me” lands here, free, and your agent can search it.</p>
         </div>
         <button className={styles.ghostBtnSm} type="button" onClick={() => setSettings(true)}>Settings</button>
       </header>
