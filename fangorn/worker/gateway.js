@@ -141,7 +141,7 @@ export async function publish(ctx, token, body, req, { unmetered = false } = {})
 
   // Past the plan: this publish, paid on its own.
   const account = `${site}/#/account`;
-  if (!ctx.x402) throw fail(402, `this month's free publishes are used, and paying per publish isn't set up yet`, { body: { account } });
+  if (!ctx.x402) throw fail(402, `this month's free publishes are used: more next month`, { body: { account } });
   const price = usd(held.due);
   const res = await ctx.x402.charge(req, price, forward, { body });
   if (res.status === 402) return withVia(res, { error: `this month's free publishes are used: this one costs ${price} (USDC, x402)`, price, account });

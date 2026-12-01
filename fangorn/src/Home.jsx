@@ -323,6 +323,8 @@ function YourApps({ wallet, repos, me, onChanged }) {
   const changed = () => { refresh(); onChanged(); };
   const spend = me?.spend ?? {}, stopped = new Set(me?.stopped ?? []);
   const spent = Object.values(spend).reduce((a, b) => a + b, 0);
+  // The free tier (rates.metered false, staging): no balance or bills, and freeApps apps besides the personal one.
+  const free = rates && !rates.metered, full = free && apps && apps.length >= rates.freeApps;
   async function resume(name) {
     setResuming({ name, error: null });
     try { await api('PATCH', `/api/apps/${name}`, { paused: false }); setResuming({ name: null, error: null }); changed(); }
@@ -343,9 +345,10 @@ function YourApps({ wallet, repos, me, onChanged }) {
     <section className={styles.section}>
       <div className={styles.toolbar}>
         <h2 className={styles.h2}>Your apps</h2>
-        <button className={styles.primaryBtn} type="button" onClick={() => setMaking(true)}>New app</button>
+        {!full && <button className={styles.primaryBtn} type="button" onClick={() => setMaking(true)}>New app</button>}
       </div>
-      {me && (
+      {free && <p className={styles.controlNote}>Free on testnet: {rates.freeApps === 1 ? 'one app' : `${rates.freeApps} apps`} besides your personal one.</p>}
+      {me && rates?.metered && (
         <div className={styles.balanceRow}>
           <div>
             <span className={styles.colTitle}>App balance {me.balance < 0 ? `-$${(-me.balance).toFixed(2)}` : `$${me.balance.toFixed(2)}`}</span>
@@ -354,7 +357,7 @@ function YourApps({ wallet, repos, me, onChanged }) {
           <TopUp rates={rates} onDone={changed} />
         </div>
       )}
-      {rates && (
+      {rates?.metered && (
         <details className={styles.more}>
           <summary>What apps cost</summary>
           <RatesNote rates={rates} />
@@ -390,7 +393,7 @@ function YourApps({ wallet, repos, me, onChanged }) {
           </div>
           {removing.name === a.name && (
             <div className={styles.btnRow}>
-              <span className={styles.controlNote}>Remove {appTitle(a)}? Its link and MCP server stop working; what it used so far is billed. Your data stays.</span>
+              <span className={styles.controlNote}>Remove {appTitle(a)}? Its link and MCP server stop working{free ? '' : '; what it used so far is billed'}. Your data stays.</span>
               <button className={styles.dangerBtnSm} type="button" disabled={removing.busy} onClick={() => remove(a.name)}>{removing.busy ? 'Removing…' : 'Remove'}</button>
               <button className={styles.ghostBtnSm} type="button" disabled={removing.busy} onClick={() => setRemoving({ name: null, busy: false, error: null })}>Cancel</button>
             </div>
@@ -429,19 +432,20 @@ function Meter({ label, used, limit, format = (n) => n.toLocaleString() }) {
 // Pay as you go: a free allowance each month, then each publish is paid for when it's made (worker/meter.js PRICES,
 // over x402). A comped Pro account (COMP_ADDRESSES, testnet) shows Pro's bigger allowance.
 function PlanStrip({ me }) {
-  if (!me) return null;
-  const pro = me.plan === 'pro';
+  const rates = useRates();
+  if (!me || !rates) return null;
+  const pro = me.plan === 'pro', free = !rates.metered && !pro;
   const paid = me.usage.paid?.usd ?? 0;
   return (
     <section className={styles.planStrip} aria-label="Plan">
       <div className={styles.planName}>
-        <span className={styles.colTitle}>{pro ? 'Pro' : 'Pay as you go'}</span>
+        <span className={styles.colTitle}>{pro ? 'Pro' : free ? 'Free' : 'Pay as you go'}</span>
         <span className={styles.controlNote}>{pro && me.paidThrough ? `Through ${new Date(me.paidThrough).toLocaleDateString()}` : 'This month'}</span>
       </div>
       <Meter label="free publishes" used={Math.min(me.usage.commits, me.limits.commits)} limit={me.limits.commits} />
       <Meter label="free storage" used={Math.min(me.usage.bytes, me.limits.bytes)} limit={me.limits.bytes} format={formatBytes} />
       <div className={styles.planAction}>
-        <span className={styles.controlNote}>Past that: {PRICE_NOTE}, paid in USDC as you publish.</span>
+        <span className={styles.controlNote}>{free ? 'Free on testnet. Past that, publishing resumes next month.' : `Past that: ${PRICE_NOTE}, paid in USDC as you publish.`}</span>
         {paid > 0 && <span className={styles.controlNote}>Paid this month: ${paid.toFixed(2)} for {me.usage.paid.commits} {me.usage.paid.commits === 1 ? 'publish' : 'publishes'}.</span>}
       </div>
     </section>

@@ -1,6 +1,6 @@
 // pnpm run local: the site (vite, http://localhost:5173) and its Worker (wrangler dev, :8787) together, end to end.
 // The Worker runs with LOCAL_MOCKS: the caller taken from the signed-in wallet (x-local-address), so no Privy secrets
-// are needed. FREE_APPS lets a free account make apps (no payment locally). KV and the meter are wrangler's local ones.
+// are needed. Without BILLING=metered it's the free tier: one app besides the personal one, no payments. KV and the meter are wrangler's local ones.
 //
 //   pnpm run local         an in-memory pool (worker/mockpool.js). Publishes don't reach the chain.
 //   pnpm run local:pool    the real westmarch pool, under wrangler dev on :8788, on real Base Sepolia: apps made at
@@ -45,7 +45,7 @@ process.on('SIGTERM', () => stop(0));
 // The version ops deploys with (ops/infra/lib.mjs WRANGLER): an older one can't run the portal's compatibility date.
 const WRANGLER = ['-y', 'wrangler@4.169.1'];
 const PORTAL = 'http://127.0.0.1:8787', POOL = 'http://127.0.0.1:8788';
-const portalVars = ['--var', 'LOCAL_MOCKS:1', '--var', 'FREE_APPS:3'];
+const portalVars = ['--var', 'LOCAL_MOCKS:1'];
 
 if (withPool) {
   const state = join(dir, '.wrangler', 'local-pool');

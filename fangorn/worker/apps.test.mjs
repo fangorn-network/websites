@@ -2,7 +2,7 @@
 // /api/apps (worker/apps.js) over a pool that behaves like westmarch's: only the owner sees and changes their apps;
 // the plan caps publishing; prices become x402 paid to the owner's split; raw x402 and u- names are refused.
 import assert from 'node:assert';
-import { apps, route, routesOf } from './apps.js';
+import { apps, route, routesOf, FREE_TIER_APPS } from './apps.js';
 import { poolOf } from './pool.js';
 import { fakePool } from './testing.mjs';
 
@@ -128,4 +128,17 @@ console.log('apps ok');
   await a2.remove(broke, 'freebie-sepolia');
   assert.ok(billed.includes('freebie-sepolia'));
   console.log('apps per plan ok');
+}
+
+// the free tier (no payments taken, BILLING unset): one app besides the personal one, no balance needed
+{
+  const free = '0x4444444444444444444444444444444444444444';
+  const a3 = apps({ ...ctx, freeApps: true, perOwner: FREE_TIER_APPS, billNow: undefined });
+  assert.equal((await a3.create(free, { name: 'onlyone', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'onlyone-sepolia');
+  await assert.rejects(a3.create(free, { name: 'second', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 409 && /free tier has one app/.test(e.message));
+  await a3.update(free, 'onlyone-sepolia', { paused: true });
+  assert.equal((await a3.update(free, 'onlyone-sepolia', { paused: false })).config.paused, false);
+  await a3.remove(free, 'onlyone-sepolia');
+  assert.equal((await a3.create(free, { name: 'second', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'second-sepolia');
+  console.log('free tier ok');
 }

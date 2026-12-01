@@ -32,9 +32,10 @@ import { PLANS } from './meter.js';
 import { MIN_BALANCE } from './billing.js';
 
 export const PER_OWNER = 3; // named apps per person, besides their personal one
+export const FREE_TIER_APPS = 1; // the same, on the free tier (worker/index.js BILLING)
 // Free is the personal app. Every other app runs on its owner's prepaid balance and is billed by use (worker/billing.js):
-// making one, or resuming one paused for want of balance, needs at least MIN_BALANCE. ctx.freeApps (FREE_APPS, testing
-// on staging) skips the balance check.
+// making one, or resuming one paused for want of balance, needs at least MIN_BALANCE. ctx.freeApps (the free tier, where
+// no payments are taken: perOwner FREE_TIER_APPS) skips the balance check.
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const PRICE = /^\$(\d{1,4})(\.\d{1,6})?$/;
@@ -125,7 +126,11 @@ export function apps(ctx) {
     if (!isNew) return;
     await funded(owner, 'An app');
     const all = (await pool.list(owner)).filter((a) => !a.name.startsWith('u-') && a.runtime !== 'dedicated');
-    if (all.length >= most) throw fail(409, `you have ${most} apps already, the most for now: remove one first`);
+    if (all.length >= most) {
+      throw fail(409, ctx.freeApps
+        ? `the free tier has ${most === 1 ? 'one app' : `${most} apps`} besides your personal one: remove ${all.length === 1 ? 'yours' : 'one'} first`
+        : `you have ${most} apps already, the most for now: remove one first`);
+    }
   };
 
   return {
