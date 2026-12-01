@@ -96,6 +96,7 @@ fp.apps['u-abc0000000-sepolia'] = { owner: ME, config: { network: 'baseSepolia',
 assert.equal((await a.list(ME)).find((x) => x.personal).name, 'u-abc0000000-sepolia');
 await a.update(ME, 'u-abc0000000-sepolia', { paused: true });
 await assert.rejects(a.update(ME, 'u-abc0000000-sepolia', { follow: [`${A}/x`] }), /personal app/);
+await assert.rejects(a.remove(ME, 'u-abc0000000-sepolia'), (e) => e.status === 400 && /personal app stays/.test(e.message));
 
 assert.equal(routesOf({}), null);
 console.log('apps ok');
