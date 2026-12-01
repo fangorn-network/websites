@@ -319,6 +319,7 @@ function YourApps({ wallet, repos, me, onChanged }) {
   const rates = useRates();
   const [making, setMaking] = useState(false);
   const [resuming, setResuming] = useState({ name: null, error: null });
+  const [removing, setRemoving] = useState({ name: null, busy: false, error: null }); // name: the one being confirmed
   const changed = () => { refresh(); onChanged(); };
   const spend = me?.spend ?? {}, stopped = new Set(me?.stopped ?? []);
   const spent = Object.values(spend).reduce((a, b) => a + b, 0);
@@ -326,6 +327,11 @@ function YourApps({ wallet, repos, me, onChanged }) {
     setResuming({ name, error: null });
     try { await api('PATCH', `/api/apps/${name}`, { paused: false }); setResuming({ name: null, error: null }); changed(); }
     catch (e) { setResuming({ name: null, error: e.message }); }
+  }
+  async function remove(name) {
+    setRemoving({ name, busy: true, error: null });
+    try { await api('DELETE', `/api/apps/${name}`); setRemoving({ name: null, busy: false, error: null }); changed(); }
+    catch (e) { setRemoving({ name, busy: false, error: e.message }); }
   }
   return (
     <section className={styles.section}>
@@ -368,7 +374,18 @@ function YourApps({ wallet, repos, me, onChanged }) {
                 {resuming.name === a.name ? 'Resuming…' : 'Resume'}
               </button>
             )}
+            {removing.name !== a.name && (
+              <button className={styles.ghostBtnSm} type="button" disabled={removing.busy} onClick={() => setRemoving({ name: a.name, busy: false, error: null })}>Remove</button>
+            )}
           </div>
+          {removing.name === a.name && (
+            <div className={styles.btnRow}>
+              <span className={styles.controlNote}>Remove {appTitle(a)}? Its link and MCP server stop working; what it used so far is billed. Your data stays.</span>
+              <button className={styles.dangerBtnSm} type="button" disabled={removing.busy} onClick={() => remove(a.name)}>{removing.busy ? 'Removing…' : 'Remove'}</button>
+              <button className={styles.ghostBtnSm} type="button" disabled={removing.busy} onClick={() => setRemoving({ name: null, busy: false, error: null })}>Cancel</button>
+            </div>
+          )}
+          {removing.name === a.name && removing.error && <p className={styles.formError} role="alert">{removing.error}</p>}
           <AppLinks app={a} />
         </div>
       ))}

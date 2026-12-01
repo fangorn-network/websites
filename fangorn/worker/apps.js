@@ -178,7 +178,8 @@ export function apps(ctx) {
 
     async remove(owner, name) {
       await mine(owner, name);
-      if (!name.startsWith('u-')) await ctx.billNow?.(owner, name);
+      if (name.startsWith('u-')) throw fail(400, 'your personal app stays: pause it instead');
+      await ctx.billNow?.(owner, name);
       return pool.remove(name, owner);
     },
     async action(owner, name, action) {
