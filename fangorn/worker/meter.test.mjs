@@ -1,6 +1,6 @@
 // Run: node worker/meter.test.mjs
 import assert from 'node:assert';
-import { meter, priceOf, usd, planOf, MB } from './meter.js';
+import { meter, priceOf, usd, planOf, MB, PLANS } from './meter.js';
 
 const store = () => { const m = new Map(); return { get: async (k) => structuredClone(m.get(k)), put: async (k, v) => { m.set(k, structuredClone(v)); } }; };
 let t = new Date('2026-11-29T12:00:00Z');
@@ -13,13 +13,14 @@ assert.equal(usd(0.13), '$0.13');
 assert.equal(usd(0.0123456), '$0.012346');
 assert.equal(planOf({ plan: 'pro', paidThrough: '2026-11-01' }, t), 'free');
 
-// free: 100 commits; the 101st doesn't fit and isn't counted
-assert.deepEqual(await m.reserve({ commits: 99, bytes: 10 * MB }), { ok: true, plan: 'free' });
+// free: PLANS.free.commits a month; one past it doesn't fit and isn't counted
+const FREE = PLANS.free.commits;
+assert.deepEqual(await m.reserve({ commits: FREE - 1, bytes: 10 * MB }), { ok: true, plan: 'free' });
 assert.deepEqual(await m.reserve({ commits: 2, bytes: 0 }), { ok: false, plan: 'free', due: 0.02 });
 assert.deepEqual(await m.reserve({ commits: 1, bytes: 0 }), { ok: true, plan: 'free' });
 assert.equal((await m.reserve({ commits: 1, bytes: 0 })).ok, false);
 await m.release({ commits: 1, bytes: 0 });
-assert.equal((await m.state()).used.commits, 99);
+assert.equal((await m.state()).used.commits, FREE - 1);
 // bytes: 50 MB
 assert.equal((await m.reserve({ commits: 1, bytes: 41 * MB })).ok, false);
 
