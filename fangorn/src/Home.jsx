@@ -9,7 +9,7 @@ import { usePublisher, readFiles, recordId, repoLink, repoHref, readRepoPage, re
 import { Fields } from './RepoPage';
 import { ensureSigner } from './signer';
 import { pay402 } from './x402';
-import { useApi, useApps, useRates, TopUp, RatesNote, NewAppDialog, AppLinks, appTitle, followSummary, localHeaders, AccessField, priceOf, pricesOf, priceError } from './Apps';
+import { REPO_NAME, useApi, useApps, useRates, TopUp, RatesNote, NewAppDialog, AppLinks, appTitle, followSummary, localHeaders, AccessField, priceOf, pricesOf, priceError } from './Apps';
 
 // #/account: one screen. Your app (made at sign-in: worker/index.js POST /api/me/app) in one card with three tabs:
 // connect your agent, publish, consume. Then your data, your other apps, and your plan. Code and billing detail are
@@ -313,7 +313,7 @@ function UseCard({ app, error, onRetry, tokens, wallet }) {
 // ── Your other apps ─────────────────────────────────────────────────────────
 
 // The apps you made, each with its link to share.
-function YourApps({ wallet, repos, me, onChanged }) {
+function YourApps({ wallet, repos, me, onChanged, onAddData }) {
   const { apps, error, create, refresh } = useApps();
   const api = useApi();
   const rates = useRates();
@@ -412,7 +412,8 @@ function YourApps({ wallet, repos, me, onChanged }) {
           <AppLinks app={a} />
         </div>
       ))}
-      {making && <NewAppDialog open onClose={() => { setMaking(false); changed(); }} wallet={wallet} repos={repos ?? []} create={create} />}
+      {making && <NewAppDialog open onClose={() => { setMaking(false); changed(); }} wallet={wallet} repos={repos ?? []} create={create}
+        onAddData={(repo) => { setMaking(false); changed(); onAddData(repo); }} />}
     </section>
   );
 }
@@ -599,8 +600,6 @@ function RepoView({ repo, address, onAdd }) {
 
 // ── Adding data ─────────────────────────────────────────────────────────────
 
-// A repo name is what people and agents see; keep it to what a URL doesn't quote.
-const REPO_NAME = /^[a-z0-9][a-z0-9._-]{1,62}$/;
 const MAX_ROWS = 1000; // bigger batches go through the CLI
 
 function AddDataModal({ onClose, target, wallet, repos, onDone }) {
@@ -608,7 +607,7 @@ function AddDataModal({ onClose, target, wallet, repos, onDone }) {
   const [quote, setQuote] = useState(null); // { price, answer(yes) } while asking whether to pay past the allowance
   const [file, setFile] = useState(null); // { records, columns } | { error }
   const [choice, setChoice] = useState(target ?? 'me');
-  const choices = ['me', ...(repos ?? []).map((r) => r.repo).filter((r) => r !== 'me')];
+  const choices = [...new Set(['me', ...(repos ?? []).map((r) => r.repo), ...(target ? [target] : [])])];
   const [name, setName] = useState('');
   const [step, setStep] = useState(null);
   const [error, setError] = useState(null);
@@ -792,7 +791,14 @@ function Settings({ open, onClose, wallet, app }) {
 
 // ── The page ────────────────────────────────────────────────────────────────
 
-export default function Home({ path = [] }) {
+export default function Home(props) {
+  const { user, walletReady } = useAuth();
+  // Nothing on the page calls the account service until the wallet is made and injected (fresh email logins).
+  if (!user?.wallet?.address || !walletReady) return <main className={styles.main}><p className={styles.accountNotice} role="status">Connecting your wallet…</p></main>;
+  return <Account {...props} />;
+}
+
+function Account({ path = [] }) {
   const { user } = useAuth();
   const wallet = user?.wallet?.address;
   const publisher = usePublisher(wallet, DEFAULT_NET);
@@ -809,8 +815,6 @@ export default function Home({ path = [] }) {
   }
   const { repos, error } = publisher;
   const repo = open != null ? repos?.find((r) => r.repo === open) : null;
-
-  if (!wallet) return <main className={styles.main}><p className={styles.accountNotice} role="status">Connecting your wallet…</p></main>;
 
   return (
     <main className={styles.main}>
@@ -855,7 +859,7 @@ export default function Home({ path = [] }) {
         {repo && <RepoView key={repo.repo} repo={repo} address={wallet} onAdd={() => setAdding({ repo: repo.repo })} />}
       </section>
 
-      <YourApps wallet={wallet} repos={repos} me={me} onChanged={refreshMe} />
+      <YourApps wallet={wallet} repos={repos} me={me} onChanged={refreshMe} onAddData={(repo) => setAdding({ repo })} />
 
       <PlanStrip me={me} />
 

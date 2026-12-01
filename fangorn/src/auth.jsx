@@ -88,6 +88,9 @@ export function PrivyAuthBridge({ children }) {
   // callers gate the UI on it rather than re-deriving "is this embedded?".
   // The key is shown in Privy's own cross-domain iframe; this app never sees it.
   const embedded = useMemo(() => getEmbeddedConnectedWallet(wallets), [wallets]);
+  // Ready to call the account service: there's an address, and if it's an embedded wallet, Privy has finished making
+  // it and injected it (it's in `wallets`). A fresh email login has user.wallet a moment before that.
+  const walletReady = Boolean(user?.wallet?.address) && (!(user.wallet.connectorType === 'embedded' || user.wallet.walletClientType?.startsWith('privy')) || Boolean(embedded));
   const exportKey = useMemo(
     // Not passing the click event straight through: exportWallet also accepts a
     // MouseEvent, and handing it one skips the address argument.
@@ -114,6 +117,7 @@ export function PrivyAuthBridge({ children }) {
         authenticated: effectiveAuthenticated,
         user,
         wallet,
+        walletReady,
         login,
         logout,
         fundWallet: fund,
@@ -135,6 +139,7 @@ export function DisabledAuthProvider({ children }) {
     authenticated: false,
     user: null,
     wallet: null,
+    walletReady: false,
     login: () =>
       console.warn('Login unavailable: set VITE_PRIVY_APP_ID in .env.local.'),
     logout: () => {},
