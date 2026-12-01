@@ -19,6 +19,8 @@ const NET = 'baseSepolia';
 // A follow entry: publisher/repo, the publisher lowercased (as the pool matches them).
 export const followOf = (publisher, repo) => `${publisher.toLowerCase()}/${repo}`;
 // An app name the pool takes: lowercase letters, numbers, dashes.
+// A repo name is what people and agents see; keep it to what a URL doesn't quote.
+export const REPO_NAME = /^[a-z0-9][a-z0-9._-]{1,62}$/;
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
 /** fetch() against this site's API as the signed-in person. → JSON; { paymentRequired, res } on a 402; throws otherwise. */
@@ -26,15 +28,25 @@ const slug = (text) => text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/
 export const LOCAL = import.meta.env.VITE_LOCAL_MOCKS === '1';
 export const localHeaders = (address) => (LOCAL && address ? { 'x-local-address': address } : {});
 
+const WALLET_WAIT = [500, 1000, 2000, 2000, 3000, 3000, 4000];
+
 export function useApi() {
   const { getAccessToken, user } = useAuth();
   const address = user?.wallet?.address;
   return useCallback(async (method, path, body, headers = {}) => {
-    const res = await fetch(path, {
+    const send = async () => fetch(path, {
       method,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${await getAccessToken()}`, ...localHeaders(address), ...headers },
       ...(body && { body: JSON.stringify(body) }),
     });
+    let res = await send();
+    // A wallet Privy just made can take a few seconds to show up on Privy's server, which the Worker asks
+    // (worker/index.js walletOf/addressOf → 403 "…no wallet…"). Wait for it rather than failing the first visit.
+    for (const ms of WALLET_WAIT) {
+      if (res.status !== 403 || !/no (Fangorn )?wallet/.test(await res.clone().text().catch(() => ''))) break;
+      await new Promise((r) => setTimeout(r, ms));
+      res = await send();
+    }
     if (res.status === 402) return { res, paymentRequired: true };
     const out = res.headers.get('content-type')?.includes('json') ? await res.json().catch(() => ({})) : {};
     if (!res.ok) throw new Error(out.error || 'The account service is unavailable. Try again in a moment.');
@@ -330,12 +342,18 @@ function RuleBuilder({ onAdd, taken, disabled }) {
  * New app: a name and what it follows. `repos`: your own ([{ repo }]); `extra`: a rule to start with (from a repo's
  * page) and how to show it.
  */
-export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create, onCreated }) {
+export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create, onCreated, onAddData }) {
   const [name, setName] = useState('');
   const [picked, setPicked] = useState(() => new Set(extra ? [extra.entry] : []));
   const [state, setState] = useState({ busy: false, error: null, topUp: false });
   const [made, setMade] = useState(null);
   const [price, setPrice] = useState(null); // null: public
+  // A repo that doesn't exist yet, followed by name: on by default when they have none. Named after the app until edited.
+  const [fresh, setFresh] = useState({ on: repos.length === 0 && !extra, name: null });
+  const freshName = fresh.name ?? slug(name);
+  const freshTaken = repos.some((r) => r.repo === freshName);
+  const freshOk = !fresh.on || (REPO_NAME.test(freshName) && !freshTaken);
+  const follow = [...new Set([...picked, ...(fresh.on && freshOk ? [followOf(wallet, freshName)] : [])])];
   const rates = useRates();
 
   const everything = followOf(wallet, '*');
@@ -345,15 +363,15 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
   ];
   const ruled = [...picked].filter((e) => !options.some((o) => o.entry === e));
   const toggle = (entry) => setPicked((s) => { const n = new Set(s); if (n.has(entry)) n.delete(entry); else n.add(entry); return n; });
-  const ready = slug(name).length >= 2 && picked.size > 0 && !state.busy && !priceError(price);
+  const ready = slug(name).length >= 2 && follow.length > 0 && freshOk && !state.busy && !priceError(price);
 
   async function go(e) {
     e?.preventDefault();
     if (!ready) return;
     setState({ busy: true, error: null, topUp: false });
     try {
-      const app = await create({ name, follow: [...picked], price });
-      setMade(app);
+      const app = await create({ name, follow, price });
+      setMade({ ...app, freshRepo: fresh.on ? freshName : null });
       setState({ busy: false, error: null, topUp: false });
       onCreated?.(app);
     } catch (err) {
@@ -367,7 +385,15 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
         <p className={styles.colText}><b>{appTitle(made)}</b> is live. Share its link, or add it to your agent. New records show up within a few minutes.</p>
         <AppLinks app={made} />
         <CardNote app={made} onBound={(card) => setMade({ ...made, card, cardError: null })} />
-        <div className={styles.btnRow}><button className={styles.primaryBtn} type="button" onClick={onClose}>Done</button></div>
+        {made.freshRepo && onAddData ? (
+          <>
+            <p className={styles.colText}>Next, put something in <b>{made.freshRepo}</b>. The app picks it up from there.</p>
+            <div className={styles.btnRow}>
+              <button className={styles.primaryBtn} type="button" onClick={() => onAddData(made.freshRepo)}>Add data to {made.freshRepo}</button>
+              <button className={styles.ghostBtnSm} type="button" onClick={onClose}>Later</button>
+            </div>
+          </>
+        ) : <div className={styles.btnRow}><button className={styles.primaryBtn} type="button" onClick={onClose}>Done</button></div>}
       </Modal>
     );
   }
@@ -394,6 +420,19 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
                 <span>{o.label}{o.note && <span className={styles.controlNote}> · {o.note}</span>}</span>
               </label>
             ))}
+            <label className={styles.checkRow}>
+              <input type="checkbox" checked={fresh.on} onChange={() => setFresh((f) => ({ ...f, on: !f.on }))} disabled={state.busy} />
+              <span>A new repo</span>
+            </label>
+            {fresh.on && <>
+              <input className={styles.input} value={freshName} placeholder="kelp-surveys" aria-label="New repo name" disabled={state.busy}
+                onChange={(e) => setFresh((f) => ({ ...f, name: e.target.value.toLowerCase() }))} />
+              {freshTaken
+                ? <p className={styles.formError}>You already have {freshName}: tick it above instead.</p>
+                : freshName && !REPO_NAME.test(freshName)
+                  ? <p className={styles.formError}>Lowercase letters, numbers, dots, dashes and underscores, 2 or more.</p>
+                  : <p className={styles.controlNote}>You add data to it once the app is made.</p>}
+            </>}
           </div>
           <div className={styles.field}>
             <div className={styles.fieldLabel}>Anyone’s data</div>
