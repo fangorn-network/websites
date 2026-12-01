@@ -4,7 +4,7 @@ import { useAuth } from './authContext';
 import { Modal } from './Modal';
 import { CopyButton } from './CopyButton';
 import { followRule, followKind } from './deploy';
-import { pay402, refusalOf } from './x402';
+import { pay402, refusalOf, usdcIn } from './x402';
 import { truncate } from './format';
 
 // Your apps in the pool (worker/apps.js, /api/apps): the personal one (made at sign-in, follows all your repos) and the
@@ -51,7 +51,7 @@ export function useTopUp(onDone) {
     try {
       const first = await api('POST', '/api/balance', { usd });
       if (first.paymentRequired) {
-        const { headers } = await pay402(first.res, wallet, user.wallet.address);
+        const { headers } = await pay402(first.res, wallet, user.wallet.address, { maxUsd: usd });
         const paid = await api('POST', '/api/balance', { usd }, headers);
         if (paid.paymentRequired) throw new Error(`The payment didn’t go through: ${await refusalOf(paid.res) ?? 'the facilitator refused it'}.`);
       }
@@ -90,13 +90,30 @@ export function RatesNote({ rates }) {
   );
 }
 
-/** Top-up buttons for the apps balance. */
+/** The signed-in wallet's USDC on the network payments are taken on (rates.network), in USD, or null while unknown. */
+function useWalletUsdc(network, refresh) {
+  const { user } = useAuth();
+  const address = user?.wallet?.address;
+  const [usdc, setUsdc] = useState(null);
+  useEffect(() => {
+    if (!network || !address) return;
+    let stop = false;
+    usdcIn(network, address).then((n) => { if (!stop) setUsdc(n); }, () => {});
+    return () => { stop = true; };
+  }, [network, address, refresh]);
+  return usdc;
+}
+
+/** Top-up buttons for the apps balance, paid from the wallet's USDC. */
 export function TopUp({ onDone, rates, label = 'Top up' }) {
-  const { topUp, busy, error, ready } = useTopUp(onDone);
+  const [paid, setPaid] = useState(0);
+  const { topUp, busy, error, ready } = useTopUp(() => { setPaid((n) => n + 1); onDone?.(); });
+  const usdc = useWalletUsdc(rates?.network, paid);
   const amounts = rates?.topUps ?? [5, 20, 50];
   return (
     <div className={styles.topUp}>
       <div className={styles.btnRow}>
+        {usdc != null && <span className={styles.controlNote}>Wallet: {usdc.toFixed(2)} USDC ·</span>}
         <span className={styles.controlNote}>{label}</span>
         {amounts.map((usd) => (
           <button key={usd} className={styles.ghostBtnSm} type="button" disabled={!ready || busy != null} onClick={() => topUp(usd)}>
