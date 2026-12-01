@@ -1,7 +1,7 @@
 # fangorn.network: the site (dist/) and its Worker (worker/: /api, /mcp) ship as one Worker, deployed by ops
 # (fangorn-network/ops, infra/), which owns every environment's deploys.
 #
-# A push to the staging branch deploys this commit's site to staging (staging.fangorn.network): this starts ops'
+# A push to the staging branch deploys this commit's site to staging (sepolia.fangorn.network): this starts ops'
 # "Deploy environment" workflow with env=staging, only=portal, websites=<sha>, and waits for it, so this run fails when
 # the staging deploy or its verify does. Production isn't deployed from here: ops promotes the commit staging verified
 # (ops infra/README.md, "Promoting").

@@ -22,7 +22,7 @@ const SDK_ENV_SHIM = {
 // `vite` and `vite preview` run without the Worker. /api/repos (the registry) goes where worker/index.js sends it,
 // so the account hub doesn't fall back to its slow chain scan. The Worker's other routes (/api/me, /api/tokens,
 // /api/publish, /mcp, /apps/…) go to FANGORN_API when it's set: a `wrangler dev` (http://127.0.0.1:8787) or a
-// deployed portal (https://staging.fangorn.network). Unset, they aren't served, and the Token & plan tab says so.
+// deployed portal (https://sepolia.fangorn.network). Unset, they aren't served, and the Token & plan tab says so.
 // Not VITE_-prefixed: it's for the dev server only, never inlined into the build.
 const proxyOf = (api) => ({
   '/api/repos': {
