@@ -47,10 +47,12 @@ export function cardFor(s, { site, network }) {
   const title = s.config.name || s.name;
   const about = follow.map(followText).join(', ');
   const tags = [...new Set(follow.map((f) => { const k = followKind(f); return k.repo ?? k.prefix; }).filter(Boolean))];
+  const prices = Object.entries(s.config.x402?.routes ?? {}).map(([route, p]) => `${route} ${typeof p === 'object' ? p.price : p}`);
+  const paid = prices.length ? ` Paid over x402 (USDC): ${prices.join(', ')}; connecting and listing tools are free.` : '';
   return {
     protocolVersion: '0.3.0',
     name: title,
-    description: s.config.instructions || `Search and an MCP server over ${about}, on Fangorn.`,
+    description: (s.config.instructions || `Search and an MCP server over ${about}, on Fangorn.`) + paid,
     url,
     version: '1.0.0',
     preferredTransport: 'JSONRPC',

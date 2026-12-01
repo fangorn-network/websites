@@ -1334,3 +1334,23 @@ button.tabOn { border-bottom-color: var(--hi); }
 /* A link-button inside running text: the sentence's size, the link colour. */
 .linkBtn.inlineLink { font-size: inherit; color: var(--hi2); }
 .linkBtn.inlineLink:hover { color: var(--hi); }
+
+/* Access: public or paid, and what a paid app would earn (src/Apps.jsx AccessField). */
+.priceInput { width: 110px; }
+.earnings {
+  margin: 10px 0 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+}
+.earnings p { margin: 6px 0 0; }
+.sliderRow {
+  display: grid;
+  grid-template-columns: 90px 1fr 110px;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.sliderRow input[type='range'] { accent-color: var(--hi); width: 100%; }
+.sliderValue { font-size: 13px; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+.pricingEdit { margin: 8px 0 12px; }

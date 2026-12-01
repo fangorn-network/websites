@@ -15,13 +15,14 @@
 //   POST   /api/publish (also /publish)  Fangorn token  → into the caller's repos, wherever they're hosted (worker/gateway.js)
 //   POST   /api/plan  { months }         Fangorn token or Privy  [PAYMENT-SIGNATURE]  → the pro plan, paid over x402 (not offered)
 //   POST   /api/balance { usd }          Fangorn token or Privy  [PAYMENT-SIGNATURE]  → { balance }: a top-up for apps, over x402
-//   GET    /api/rates                    → what an app costs to run (worker/billing.js), for the page
+//   GET    /api/rates                    → what an app costs to run (worker/billing.js), and Fangorn's fee on sales, for the page
 //
 // Every BILL_EVERY (the cron in wrangler.jsonc) apps besides personal ones are billed by use against their owners'
 // balances, and paused at $0 (worker/billing.js). BILLING_MARKUP overrides the markup over Cloudflare's prices.
 //   /api/apps …                          Fangorn token or Privy: their apps in the pool (worker/apps.js)
 //   GET    /apps/<name>/.well-known/agent-card.json   the app's agent card, bound in the registry when it's made (worker/cards.js)
 //   /apps/<name>/…                       a pooled app's own routes (/mcp, /search, /api.json…), for apps without a hostname
+//   POST   /apps/<name>/publish          with a Fangorn token: /api/publish into that app (a derived grant); app grants go to the app
 //
 // Per-app grants, as before (an app asks a person once, at #/connect):
 //   POST   /api/grants  { app, repos, perDay? }  Authorization: <Privy access token>  → { token, address }
@@ -324,7 +325,7 @@ async function api(req, env, ctx, path) {
   }
   if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env), body);
   if (path === '/api/balance' && req.method === 'POST') return topUp(req, env, await callerOf(req, env), body, new URL(req.url).origin);
-  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, network: x402Of(env).network, freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production' });
+  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, network: x402Of(env).network, feeBps: env.FEE_BPS != null ? Number(env.FEE_BPS) : FEE_BPS, freeApps: env.FREE_APPS === '1' && env.ENVIRONMENT !== 'production' });
   if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin, req, ctx), req.method, path, await callerOf(req, env), body));
   if (path === '/api/grants') {
     const who = await walletOf(privyOf(env), bearer(req));
@@ -429,6 +430,15 @@ export default {
       if (carded && ((env.POOL && env.POOL_ADMIN_TOKEN) || mockPool(env))) {
         const card = cardFor(await poolFrom(env).get(carded), { site: url.origin, network: signingNetwork(env) });
         return withCors(card ? json(card) : json({ error: `${carded} has no agent card` }, 404));
+      }
+      // An app's own /publish with a Fangorn token (fgn_g_…): the app can't use that token (it signs nothing itself, and
+      // /api/grant shows it no repos), so it goes the way /api/publish does, pinned to this app: a grant derived for this
+      // one call, metered like any publish. App grants (fgn_…) go to the app as before.
+      const ownPublish = req.method === 'POST' && path.match(/^\/apps\/([a-z0-9-]+)\/publish$/);
+      if (ownPublish && bearer(req)?.startsWith('fgn_g_')) {
+        const body = await req.json().catch(() => null);
+        if (!body || typeof body !== 'object') return withCors(json({ error: 'the body is { repo, record } | { repo, records } | { commits }' }, 400));
+        return withCors(await publish(gatewayOf(env, ctx, path, url.origin), bearer(req), { ...body, app: ownPublish[1] }, req));
       }
       // A pooled app's routes under this site, for apps without a hostname of their own.
       if (/^\/apps\/[a-z0-9-]+(\/|$)/.test(path)) {
