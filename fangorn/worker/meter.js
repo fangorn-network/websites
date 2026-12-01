@@ -30,9 +30,9 @@ export const priceOf = ({ commits, bytes }, prices = PRICES) => Math.round(Math.
 /** USD as x402 takes a price: "$0.012". */
 export const usd = (n) => `$${round6(n).toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
 
-/** The plan in force at `now`. */
-export const planOf = (account, now = new Date()) =>
-  account?.plan && account.plan !== 'free' && account.paidThrough && new Date(account.paidThrough) > now ? account.plan : 'free';
+/** The plan in force at `now`. `comp`: a plan given without payment (testnet testers: COMP_ADDRESSES in worker/index.js). */
+export const planOf = (account, now = new Date(), comp) =>
+  comp || (account?.plan && account.plan !== 'free' && account.paidThrough && new Date(account.paidThrough) > now ? account.plan : 'free');
 
 export function meter(storage, { plans = PLANS, now = () => new Date() } = {}) {
   const usageKey = () => `usage:${monthOf(now())}`;
@@ -43,16 +43,16 @@ export function meter(storage, { plans = PLANS, now = () => new Date() } = {}) {
   };
   return {
     /** → { plan, paidThrough, month, used: { commits, bytes, paid }, limits, payments } */
-    async state() {
-      const account = (await storage.get('account')) ?? {}, plan = planOf(account, now());
+    async state({ comp } = {}) {
+      const account = (await storage.get('account')) ?? {}, plan = planOf(account, now(), comp);
       return { plan, paidThrough: account.paidThrough ?? null, month: monthOf(now()), used: await usage(), limits: plans[plan], payments: (await storage.get('payments')) ?? [] };
     },
     /**
      * Counts a call's commits and bytes against the plan if they fit: → { ok: true, plan } and they're counted, or
      * { ok: false, plan, due } (USD, pay as you go) and nothing is counted.
      */
-    async reserve({ commits, bytes }) {
-      const account = (await storage.get('account')) ?? {}, plan = planOf(account, now()), limits = plans[plan], u = await usage();
+    async reserve({ commits, bytes }, { comp } = {}) {
+      const account = (await storage.get('account')) ?? {}, plan = planOf(account, now(), comp), limits = plans[plan], u = await usage();
       if (u.commits + commits > limits.commits || u.bytes + bytes > limits.bytes) return { ok: false, plan, due: priceOf({ commits, bytes }) };
       await storage.put(usageKey(), { ...u, commits: u.commits + commits, bytes: u.bytes + bytes });
       return { ok: true, plan };
