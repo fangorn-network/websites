@@ -21,6 +21,7 @@ export const followOf = (publisher, repo) => `${publisher.toLowerCase()}/${repo}
 // An app name the pool takes: lowercase letters, numbers, dashes.
 // A repo name is what people and agents see; keep it to what a URL doesn't quote.
 export const REPO_NAME = /^[a-z0-9][a-z0-9._-]{1,62}$/;
+const DESCRIPTION_MAX = 500; // the pool takes up to 4,000 (src/deploy.js); a card's description reads best short
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
 /** fetch() against this site's API as the signed-in person. → JSON; { paymentRequired, res } on a 402; throws otherwise. */
@@ -258,8 +259,13 @@ export function useApps() {
     return () => { cancelled = true; };
   }, [api, tick]);
   const refresh = () => setTick((n) => n + 1);
-  const create = async ({ name, follow, price }) => {
-    const made = await api('POST', '/api/apps', { name: slug(name), title: name.trim(), network: NET, follow, ...(price && { prices: pricesOf(price) }) });
+  // description: the app's `instructions`, which agents get when they connect and its agent card gives as its
+  // description (worker/cards.js).
+  const create = async ({ name, follow, price, description }) => {
+    const about = description?.trim();
+    const made = await api('POST', '/api/apps', {
+      name: slug(name), title: name.trim(), network: NET, follow, ...(about && { instructions: about }), ...(price && { prices: pricesOf(price) }),
+    });
     refresh();
     return made;
   };
@@ -344,9 +350,12 @@ function RuleBuilder({ onAdd, taken, disabled }) {
  */
 export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create, onCreated, onAddData }) {
   const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
   const [picked, setPicked] = useState(() => new Set(extra ? [extra.entry] : []));
   const [state, setState] = useState({ busy: false, error: null, topUp: false });
   const [made, setMade] = useState(null);
+  // Rules for other publishers' repos stay folded unless the dialog was opened with one (a repo's "Add to my app").
+  const [othersOpen] = useState(Boolean(extra));
   const [price, setPrice] = useState(null); // null: public
   // A repo that doesn't exist yet, followed by name: on by default when they have none. Named after the app until edited.
   const [fresh, setFresh] = useState({ on: repos.length === 0 && !extra, name: null });
@@ -370,7 +379,7 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
     if (!ready) return;
     setState({ busy: true, error: null, topUp: false });
     try {
-      const app = await create({ name, follow, price });
+      const app = await create({ name, follow, price, description });
       setMade({ ...app, freshRepo: fresh.on ? freshName : null });
       setState({ busy: false, error: null, topUp: false });
       onCreated?.(app);
@@ -408,9 +417,16 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
     )}>
       {(
         <form onSubmit={go}>
+          <p className={styles.colText}>An app is a search and an MCP server over the data you pick, with a link to share.</p>
           <div className={styles.field}>
             <label className={styles.fieldLabel} htmlFor="app-name">Name</label>
             <input id="app-name" className={styles.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="Kelp surveys" disabled={state.busy} />
+          </div>
+          <div className={styles.field}>
+            <label className={styles.fieldLabel} htmlFor="app-description">Description <span className={styles.controlNote}>· optional</span></label>
+            <textarea id="app-description" className={styles.input} rows={3} maxLength={DESCRIPTION_MAX} value={description} disabled={state.busy}
+              onChange={(e) => setDescription(e.target.value)} placeholder="Kelp forest surveys from divers off the California coast, one record per dive." />
+            <p className={styles.controlNote}>What’s in it and what it’s for. Agents read this when they find the app in Fangorn’s registry and when they connect to it.</p>
           </div>
           <div className={styles.field}>
             <div className={styles.fieldLabel}>Your data</div>
@@ -434,8 +450,8 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
                   : <p className={styles.controlNote}>You add data to it once the app is made.</p>}
             </>}
           </div>
-          <div className={styles.field}>
-            <div className={styles.fieldLabel}>Anyone’s data</div>
+          <details className={`${styles.field} ${styles.more}`} open={othersOpen}>
+            <summary>From other publishers{ruled.length ? ` · ${ruled.length}` : ''}</summary>
             {ruled.length > 0 && (
               <ul className={styles.ruleList}>
                 {ruled.map((r) => (
@@ -448,13 +464,18 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
             )}
             <RuleBuilder taken={picked} disabled={state.busy} onAdd={(r) => setPicked((s) => new Set(s).add(r))} />
             <p className={styles.controlNote}>Find repos on <a className={styles.resLink} href="#/explore">Explore</a>; each one’s page has “Add to my app”.</p>
-          </div>
-          <AccessField price={price} onChange={setPrice} rates={rates} disabled={state.busy} />
-          <div className={styles.field}>
-            <div className={styles.fieldLabel}>Running it</div>
-            <p className={styles.colText}>Your personal app is free. This one runs on your balance{price ? ', paid or not' : ''}.</p>
-            <RatesNote rates={rates} />
-          </div>
+          </details>
+          <details className={`${styles.field} ${styles.more}`}>
+            <summary>Access · {price == null ? 'public' : `$${price} a call`}</summary>
+            <AccessField price={price} onChange={setPrice} rates={rates} disabled={state.busy} />
+          </details>
+          {rates?.metered && (
+            <div className={styles.field}>
+              <div className={styles.fieldLabel}>Running it</div>
+              <p className={styles.colText}>Your personal app is free. This one runs on your balance{price ? ', paid or not' : ''}.</p>
+              <RatesNote rates={rates} />
+            </div>
+          )}
         </form>
       )}
     </Modal>
