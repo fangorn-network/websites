@@ -1354,3 +1354,4 @@ button.tabOn { border-bottom-color: var(--hi); }
 .sliderRow input[type='range'] { accent-color: var(--hi); width: 100%; }
 .sliderValue { font-size: 13px; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
 .pricingEdit { margin: 8px 0 12px; }
+textarea.input { resize: vertical; font: inherit; }
