@@ -13,10 +13,15 @@
 //      user:<user>:<app>      → sha256(token): one live grant per person per app, so a new one revokes the old
 //
 // Two more kinds, besides those per-app grants (no `kind`):
-//   global   fgn_g_…  a person's Fangorn token: one per person, for fangorn.network's own endpoints only (/api/publish,
-//                     /mcp, /api/me, /api/apps). It signs nothing itself: /api/sign refuses it, and /api/grant tells only
-//                     whose it is (repos: []), so a token handed to an app can't publish anywhere.
-//                     user:<user>:global → its hash.
+//   global   fgn_g_…  a person's Fangorn token, for fangorn.network's own endpoints only (/api/publish, /mcp, /api/me,
+//                     /api/apps) and their private personal app. It signs nothing itself: /api/sign refuses it, and
+//                     /api/grant tells only whose it is and its scopes (repos: []), so a token handed to an app can't
+//                     publish anywhere. One live token per preset (a new one replaces it):
+//                       agent  ("Full agent")  scopes me, publish, apps        user:<user>:global → its hash
+//                       data   ("Your data")   scope me                        user:<user>:global:data → its hash
+//                     Scopes: me (read and publish their `me` repo, through their private personal app), publish (into
+//                     any of their repos, through the apps that follow them), apps (make, change and remove apps, and
+//                     pay for them). A token from before scopes has none recorded: it's a full agent.
 //   derived  fgn_d_…  minted by /api/publish for one forward: one app, the repos in that call, that many signatures,
 //                     and gone after `exp` (KV drops it too). It looks like a per-app grant to the app it's sent to, so
 //                     westmarch needs no change to take publishes through fangorn.network.
@@ -61,19 +66,36 @@ export function perDayOf(n) {
 
 const kindOf = (g) => g?.kind ?? 'app';
 
+export const SCOPES = ['me', 'publish', 'apps'];
+/** The presets a person picks from: name → scopes. */
+export const PRESETS = { agent: SCOPES, data: ['me'] };
+const indexOf = (user, preset) => (preset === 'agent' ? `user:${user}:global` : `user:${user}:global:${preset}`);
+/** A global grant's scopes (all, for one made before scopes, or a signed-in session); none for any other kind. */
+export const scopesOf = (g) => (kindOf(g) === 'global' ? g.scopes ?? SCOPES : []);
+/** Does this grant have `scope`? */
+export const allows = (g, scope) => scopesOf(g).includes(scope);
+
 export function grants(kv) {
   return {
-    /** A person's Fangorn token (global); their previous one stops working. */
-    async issueGlobal({ address, wallet, user }) {
+    /** A person's Fangorn token (global) with a preset's scopes; their previous one of that preset stops working. */
+    async issueGlobal({ address, wallet, user }, preset = 'agent') {
+      const scopes = PRESETS[preset];
+      if (!scopes) throw Object.assign(new Error(`preset: one of ${Object.keys(PRESETS).join(', ')}`), { status: 400 });
       const token = 'fgn_g_' + hex(crypto.getRandomValues(new Uint8Array(24)));
-      const hash = await sha256(token), index = `user:${user}:global`;
+      const hash = await sha256(token), index = indexOf(user, preset);
       const old = await kv.get(index);
       if (old) await kv.delete(`grant:${old}`);
-      await kv.put(`grant:${hash}`, JSON.stringify({ kind: 'global', address, wallet, user, created: new Date().toISOString() }));
+      await kv.put(`grant:${hash}`, JSON.stringify({ kind: 'global', address, wallet, user, preset, scopes, created: new Date().toISOString() }));
       await kv.put(index, hash);
       return token;
     },
-    async revokeGlobal(user) { return this.revoke(user, 'global'); },
+    /** Revokes one preset's token, or (no preset) every one. */
+    async revokeGlobal(user, preset) {
+      for (const p of preset ? [preset] : Object.keys(PRESETS)) {
+        if (!PRESETS[p]) throw Object.assign(new Error(`preset: one of ${Object.keys(PRESETS).join(', ')}`), { status: 400 });
+        await this.revoke(user, indexOf(user, p).slice(`user:${user}:`.length));
+      }
+    },
     /** A derived grant for one forward from a global grant: `app` (an origin or pool path), `repos`, `n` signatures. */
     async derive(parent, app, repos, n, ttl = DERIVED_TTL) {
       if (kindOf(parent) !== 'global') throw Object.assign(new Error('only a Fangorn token derives grants'), { status: 403 });

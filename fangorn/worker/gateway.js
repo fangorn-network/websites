@@ -18,6 +18,7 @@
 //   5. A pooled app is asked to run now, so the record is searchable in seconds.
 
 import { usd, PLANS } from './meter.js';
+import { allows } from './grants.js';
 import { deployedName } from '../src/deploy.js';
 
 const fail = (status, message, extra) => Object.assign(new Error(message), { status, ...extra });
@@ -26,10 +27,11 @@ const MAX_COMMITS = 50;
 /** The one repo the free personal app follows: <address>/me. */
 export const PERSONAL_REPO = 'me';
 
-/** The personal app's name in the pool. */
+/** The personal app's name in the pool. It's private: what's published through it is sealed, and only its owner reads
+ *  it (westmarch's `private`), so one repo is a person's own storage across every agent and app they connect. */
 export const personalName = (address, network = 'baseSepolia') => deployedName(`u-${address.slice(2, 12).toLowerCase()}`, network);
 export const personalConfig = (address, plan = 'free') => ({
-  name: `${address.toLowerCase()}'s repos`, network: 'baseSepolia', follow: [`${address.toLowerCase()}/${PERSONAL_REPO}`], publishPerDay: PLANS[plan].publishPerDay,
+  name: `${address.toLowerCase()}'s repos`, network: 'baseSepolia', follow: [`${address.toLowerCase()}/${PERSONAL_REPO}`], publishPerDay: PLANS[plan].publishPerDay, private: true,
 });
 
 /** What a call publishes: { repos, commits (count), bytes (what storage takes, roughly) }. Westmarch checks the rest. */
@@ -69,13 +71,17 @@ async function routeFor({ pool }, address, repos, wanted) {
 
 /**
  * The caller's personal app, made if it isn't there: { name, created, paused }. The account page calls this at sign-in.
- * One made before the personal app followed only `me` (<address>/*) is moved to `me` here.
+ * One made before the personal app followed only `me` (<address>/*) is moved to `me` here, and one made before it was
+ * private is made private (records already in `me` stay as they were published: public).
  */
 export async function ensurePersonal({ pool }, address, plan = 'free') {
   const name = personalName(address), owner = address.toLowerCase(), config = personalConfig(address, plan);
   const had = await pool.get(name, owner);
   if (!had) await pool.put(name, config, owner, { hostname: false });
-  else if (JSON.stringify(had.config?.follow) !== JSON.stringify(config.follow)) await pool.put(name, { ...had.config, follow: config.follow }, owner);
+  else if (JSON.stringify(had.config?.follow) !== JSON.stringify(config.follow) || had.config?.private !== true) {
+    const { publishView: _view, ...kept } = had.config ?? {}; // a private app publishes no view
+    await pool.put(name, { ...kept, follow: config.follow, private: true }, owner);
+  }
   return { name, created: !had, paused: Boolean(had?.paused) };
 }
 
@@ -108,7 +114,12 @@ export async function publish(ctx, token, body, req, { unmetered = false } = {})
   const site = ctx.site ?? 'https://fangorn.network';
   if (!g) throw fail(401, `Authorization: Bearer <your Fangorn token>: make one at ${site}/#/account`);
   if ((g.kind ?? 'app') !== 'global') throw fail(403, "that's an app's grant: publish at that app's own /publish, or use your Fangorn token here");
-  const address = g.address, shape = shapeOf(body), meter = ctx.meter(address);
+  const shape = shapeOf(body);
+  // Scopes (worker/grants.js): `me` is enough for their `me` repo; anything else needs `publish`.
+  const others = shape.repos.filter((r) => r !== PERSONAL_REPO);
+  if (others.length && !allows(g, 'publish')) throw fail(403, `this token publishes only into "${PERSONAL_REPO}": make a "Full agent" token at ${site}/#/account to publish into ${others.join(', ')}`);
+  if (!others.length && !allows(g, 'me') && !allows(g, 'publish')) throw fail(403, `this token can't publish into "${PERSONAL_REPO}"`);
+  const address = g.address, meter = ctx.meter(address);
   const plan = (await meter.state()).plan;
   const route = (await routeFor(ctx, address, shape.repos, body.app)) ?? (await fallback(ctx, address, shape.repos, plan));
 

@@ -75,6 +75,12 @@ assert.deepEqual(out.via, { app: 'watchroom', runtime: 'dedicated' });
 assert.equal(seenDedicated[0].url, 'https://watchroom.fangorn.network/publish');
 assert.deepEqual([seenDedicated[0].grant.kind, seenDedicated[0].grant.repos, seenDedicated[0].grant.perDay], ['derived', ['watchroom'], 1]);
 
+// scopes: a "Your data" token publishes into `me`, and nowhere else
+const dataToken = await store.issueGlobal({ address: ME, wallet: 'w1', user: 'u1' }, 'data');
+assert.equal((await publish(ctx, dataToken, { repo: 'me', record: rec('d1') }, post({}))).status, 200);
+await assert.rejects(publish(ctx, dataToken, { repo: 'lb-alerts', record: rec('d2') }, post({})), (e) => e.status === 403 && /Full agent/.test(e.message));
+await assert.rejects(publish(ctx, dataToken, { commits: [{ repo: 'me', records: [rec('d3')] }, { repo: 'lb-alerts', records: [rec('d4')] }] }, post({})), (e) => e.status === 403);
+
 // a signed-in session (the account page): a grant resolved by the caller, not a token; same route, same meter
 ({ out } = await (async () => { const res = await publish(ctx, { kind: 'global', address: ME, wallet: 'w1', user: 'u1' }, { repo: 'me', record: rec('s1') }, post({})); return { out: await res.json() }; })());
 assert.equal(out.via.app, personal);
@@ -89,6 +95,11 @@ fp.apps[personalName(OTHER)].config = { ...fp.apps[personalName(OTHER)].config, 
 await ensurePersonal(ctx, OTHER);
 assert.deepEqual(fp.apps[personalName(OTHER)].config.follow, [`${OTHER.toLowerCase()}/me`]);
 assert.equal(fp.apps[personalName(OTHER)].config.instructions, 'kept');
+assert.equal(fp.apps[personalName(OTHER)].config.private, true);
+// one made before personal apps were private is made private
+fp.apps[personalName(OTHER)].config = { ...fp.apps[personalName(OTHER)].config, private: undefined };
+await ensurePersonal(ctx, OTHER);
+assert.equal(fp.apps[personalName(OTHER)].config.private, true);
 
 // a failed forward gives the reservation back
 const used = (await meterOf(ME).state()).used.commits;
