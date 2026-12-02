@@ -19,7 +19,8 @@
 //   - A named app on Base Sepolia also follows <owner>/<its short name>: the repo its agent card is bound in
 //     (worker/cards.js), which it relays itself. That repo needn't exist yet.
 //   - prices: { "GET /search": "$0.001", "POST /mcp/*": "$0.01", … } (westmarch's x402 routes). Buyers pay USDC on
-//     X402_NETWORK to the owner's 0xSplits split (worker/splits.js): the owner's share and Fangorn's fee, on chain.
+//     X402_NETWORK to ctx.payToFor(owner): the owner's wallet while there's no fee (FEE_BPS 0, for now), else their
+//     0xSplits split (worker/splits.js): the owner's share and Fangorn's fee, on chain.
 //     A raw `x402` is refused: payTo is ours to set.
 //   - Names starting `u-` are personal apps (worker/gateway.js), made by /api/publish, not here. They're free.
 //   - Every other app is billed by use against its owner's balance (worker/billing.js). Removing one takes its last bill

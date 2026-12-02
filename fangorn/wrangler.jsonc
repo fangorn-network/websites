@@ -20,11 +20,12 @@
   "vars": {
     // Same app as VITE_PRIVY_APP_ID. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY (wrangler secret put).
     "PRIVY_APP_ID": "cmnxrwbjl00aa0dlart5xkemq",
-    // Payments: USDC on Base mainnet over x402 (plans, pay-as-you-go publishes, and apps' sales through owners' splits).
-    // PAY_TO is Fangorn's treasury: set it before going live. Secrets: POOL_ADMIN_TOKEN, SPLITS_KEY.
+    // Payments: USDC on Base mainnet over x402 (plans, pay-as-you-go publishes, and apps' sales).
+    // PAY_TO is Fangorn's treasury: set it before going live. Secrets: POOL_ADMIN_TOKEN, SPLITS_KEY (only with a fee).
+    // FEE_BPS: Fangorn's cut of apps' sales. 0 for now: sales go straight to the owner, no splits.
     "X402_NETWORK": "eip155:8453",
     "X402_FACILITATOR": "https://facilitator.payai.network",
-    "FEE_BPS": "1000"
+    "FEE_BPS": "0"
   },
   "routes": [{ "pattern": "fangorn.network", "custom_domain": true }],
   // BILL_EVERY: apps besides personal ones are billed by use, and paused at $0 (worker/billing.js).
