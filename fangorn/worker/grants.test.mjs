@@ -92,4 +92,23 @@ console.log('ok: grants');
   await store.revokeGlobal('u1');
   assert.equal(await store.of(g2), null);
   console.log('ok: global and derived grants');
+
+  // Scopes: two presets, one live token each; a token from before scopes is a full agent
+  const { scopesOf, allows, SCOPES } = await import('./grants.js');
+  const agent = await store.issueGlobal(who, 'agent'), data = await store.issueGlobal(who, 'data');
+  assert.deepEqual(scopesOf(await store.of(agent)), ['me', 'publish', 'apps']);
+  assert.deepEqual(scopesOf(await store.of(data)), ['me']);
+  assert.ok(allows(await store.of(data), 'me') && !allows(await store.of(data), 'apps'));
+  const data2 = await store.issueGlobal(who, 'data');
+  assert.equal(await store.of(data), null, 'a new data token replaces the old one');
+  assert.ok(await store.of(agent), "but not the agent's");
+  await assert.rejects(store.issueGlobal(who, 'root'), /preset/);
+  assert.deepEqual(scopesOf({ kind: 'global', address: who.address }), SCOPES); // before scopes, or a signed-in session
+  assert.deepEqual(scopesOf({ address: who.address, app: 'https://x', repos: ['a'] }), []); // an app's grant: none
+  await store.revokeGlobal('u1', 'data');
+  assert.equal(await store.of(data2), null);
+  assert.ok(await store.of(agent));
+  await store.revokeGlobal('u1');
+  assert.equal(await store.of(agent), null);
+  console.log('ok: token scopes');
 }

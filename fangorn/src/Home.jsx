@@ -74,41 +74,49 @@ function useMe() {
 
 // ── Your app ────────────────────────────────────────────────────────────────
 
-// Per client: the search server (the app, public), plus the publish server (the site, with their token) once they have one.
+// Per client: the search server (their personal app: private, so it takes their token too) and the publish server
+// (the site). Until they make a token, a placeholder stands in for it.
 const AGENTS = [
-  ['claude', 'Claude Code', (mcp, t) => [
-    `claude mcp add --transport http my-data ${mcp}`,
-    t && `claude mcp add --transport http fangorn ${SITE_MCP} \\\n  --header "Authorization: Bearer ${t}"`,
+  ['claude', 'Claude Code', (mcp, t = 'fgn_g_…') => [
+    `claude mcp add --transport http my-data ${mcp} \\\n  --header "Authorization: Bearer ${t}"`,
+    `claude mcp add --transport http fangorn ${SITE_MCP} \\\n  --header "Authorization: Bearer ${t}"`,
   ]],
-  ['codex', 'Codex', (mcp, t) => [
-    `codex mcp add my-data --url ${mcp}`,
-    t && `export FANGORN_TOKEN=${t}\ncodex mcp add fangorn --url ${SITE_MCP} --bearer-token-env-var FANGORN_TOKEN`,
+  ['codex', 'Codex', (mcp, t = 'fgn_g_…') => [
+    `export FANGORN_TOKEN=${t}\ncodex mcp add my-data --url ${mcp} --bearer-token-env-var FANGORN_TOKEN\ncodex mcp add fangorn --url ${SITE_MCP} --bearer-token-env-var FANGORN_TOKEN`,
   ]],
-  ['cursor', 'Cursor', (mcp, t) => [JSON.stringify({ mcpServers: {
-    'my-data': { url: mcp },
-    ...(t && { fangorn: { url: SITE_MCP, headers: { Authorization: `Bearer ${t}` } } }),
+  ['cursor', 'Cursor', (mcp, t = 'fgn_g_…') => [JSON.stringify({ mcpServers: {
+    'my-data': { url: mcp, headers: { Authorization: `Bearer ${t}` } },
+    fangorn: { url: SITE_MCP, headers: { Authorization: `Bearer ${t}` } },
   } }, null, 2)]],
-  ['other', 'Other', (mcp, t) => [`Search   ${mcp}`, t && `Publish  ${SITE_MCP}\n         Authorization: Bearer ${t}`]],
+  ['other', 'Other', (mcp, t = 'fgn_g_…') => [`Search   ${mcp}\nPublish  ${SITE_MCP}\nBoth take  Authorization: Bearer ${t}`]],
 ];
 
+// What a token can do (worker/grants.js presets): your data is the default; a full agent can also make apps.
+const PRESETS = [['data', 'Your data'], ['agent', 'Full agent']];
+const PRESET_NOTE = {
+  data: 'Reads and publishes your data. Nothing else.',
+  agent: 'Your data, plus publishing to any of your repos and making apps for them. Apps can cost money.',
+};
+
 /**
- * Their Fangorn token (fgn_g_…), for publishing from an agent or code: made on request, shown once (a new one replaces
- * it). Shared by the agent card and the publishing card. → { token, make(), busy, error }
+ * Their Fangorn token (fgn_g_…), for an agent or code: made on request with the chosen preset, shown once (a new one of
+ * that preset replaces it). Shared by the agent card and the publishing card. → { token, preset, setPreset, make(), busy, error }
  */
 function useToken() {
   const { signers } = useAuth();
   const api = useApi();
   const [token, setToken] = useState(null);
+  const [preset, setPreset] = useState('data');
   const [state, setState] = useState({ busy: false, error: null });
   async function make() {
     setState({ busy: true, error: null });
     try {
       await ensureSigner(signers);
-      setToken((await api('POST', '/api/tokens')).token);
+      setToken((await api('POST', '/api/tokens', { preset })).token);
       setState({ busy: false, error: null });
     } catch (e) { setState({ busy: false, error: friendlyError(e) }); }
   }
-  return { token, make, ...state };
+  return { token, preset, setPreset: (p) => { setPreset(p); setToken(null); }, make, ...state };
 }
 
 // ── Publishing ──────────────────────────────────────────────────────────────
@@ -211,7 +219,7 @@ function Choices({ items, value, onChange, label }) {
 }
 
 function TokenFoot({ tokens, needs }) {
-  if (tokens.token) return <p className={styles.controlNote}>Your token is filled in above. It’s shown once; making a new one replaces it.</p>;
+  if (tokens.token) return <p className={styles.controlNote}>Your token is filled in above. It’s shown once. Making a new one of this kind replaces it.</p>;
   return (
     <div className={styles.appCardFoot}>
       <span className={styles.controlNote}>{needs}</span>
@@ -226,10 +234,10 @@ function ConnectTab({ app, tokens }) {
   return (
     <>
       <Choices items={AGENTS} value={agent} onChange={setAgent} label="Agent" />
-      {app ? <Cmd text={lines(app.mcp, tokens.token).filter(Boolean).join('\n\n')} label="Copy" /> : <div className={styles.cmd}><pre><Skeleton width="80%" /></pre></div>}
-      {tokens.token
-        ? <p className={styles.controlNote}>Your agent can publish too now.</p>
-        : <TokenFoot tokens={tokens} needs="That lets it search your data. To let it publish too, add your token:" />}
+      <Choices items={PRESETS} value={tokens.preset} onChange={tokens.setPreset} label="What it can do" />
+      <p className={styles.controlNote}>{PRESET_NOTE[tokens.preset]}</p>
+      {app ? <Cmd text={lines(app.mcp, tokens.token ?? undefined).filter(Boolean).join('\n\n')} label="Copy" /> : <div className={styles.cmd}><pre><Skeleton width="80%" /></pre></div>}
+      <TokenFoot tokens={tokens} needs="Your data is private, so your agent needs a token:" />
     </>
   );
 }
@@ -752,7 +760,7 @@ function Settings({ open, onClose, wallet, app }) {
   const api = useApi();
   const [note, setNote] = useState(null);
   async function revoke() {
-    if (!confirm('Revoke your agent’s publishing token? Anything using it stops publishing.')) return;
+    if (!confirm('Revoke your agents’ tokens? Anything using them stops working.')) return;
     try { await api('DELETE', '/api/tokens'); setNote('Revoked.'); } catch (e) { setNote(friendlyError(e)); }
   }
   return (
@@ -767,11 +775,11 @@ function Settings({ open, onClose, wallet, app }) {
       {app && (
         <Field label="Your app">
           <span className={styles.fieldValueMono}>{app.name}</span>
-          <span className={styles.controlNote}>Follows every repository you publish, on Base Sepolia.</span>
+          <span className={styles.controlNote}>Holds your <code>me</code> repo on Base Sepolia. It’s private: only your own tokens read it.</span>
         </Field>
       )}
-      <Field label="Agent publishing">
-        <button className={styles.ghostBtnSm} type="button" onClick={revoke}>Revoke token</button>
+      <Field label="Agent tokens">
+        <button className={styles.ghostBtnSm} type="button" onClick={revoke}>Revoke tokens</button>
         {note && <span className={styles.controlNote} role="status">{note}</span>}
       </Field>
       <Field label="Command line">
