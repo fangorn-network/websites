@@ -156,7 +156,7 @@ export default function Deploy() {
                 placeholder={'GET /search = $0.001\nPOST /mcp/* = $0.01'} />
               <span className={styles.hint}>
                 One route a line: <code>GET /search</code>, <code>GET /view.json</code>, <code>POST /mcp/&lt;tool&gt;</code> or <code>POST /mcp/*</code>.
-                Agents pay in USDC on Base over x402, into a split that sends you 90% and Fangorn 10%, on chain.
+                Agents pay in USDC on Base over x402, straight to your wallet. No fee is taken.
               </span>
             </div>
             {state.error && <p className={styles.warn} role="alert">{state.error}</p>}

@@ -13,7 +13,7 @@ import { truncate } from './format';
 // repo) are added by kind. From a repo's page, "Add to my app" offers that repo, its name from anyone, or its publisher.
 // The personal app is free. Every other app (up to 3) runs on a prepaid USDC balance and is billed by what it uses
 // (worker/billing.js): useTopUp adds to it, useRates says what an app costs. Any named app can be public or paid
-// (AccessField): paid charges per search, tool call or download over x402, and Fangorn's fee is split off on chain.
+// (AccessField): paid charges per search, tool call or download over x402, paid to the owner (a split when there's a fee).
 
 const NET = 'baseSepolia';
 // A follow entry: publisher/repo, the publisher lowercased (as the pool matches them).
@@ -105,8 +105,8 @@ export function RatesNote({ rates }) {
 }
 
 // Selling an app's reads (worker/apps.js prices): a paid app charges the same price for every search, MCP tool call and
-// full download (view.json), over x402, in USDC paid into its owner's split (worker/splits.js), which sends the owner
-// their share and Fangorn its fee on chain. Connecting an agent (MCP initialize, tools/list) stays free.
+// full download (view.json), over x402, in USDC paid to its owner: straight to their wallet while there's no fee
+// (rates.feeBps 0), else into their split (worker/splits.js), which sends them their share and Fangorn its fee on chain. Connecting an agent (MCP initialize, tools/list) stays free.
 export const PAID_ROUTES = ['GET /search', 'POST /mcp/*', 'GET /view.json'];
 /** A price per call (USD) → the prices /api/apps takes; none → {} (public). */
 export const pricesOf = (usd) => (usd ? Object.fromEntries(PAID_ROUTES.map((r) => [r, `$${Number(usd.toFixed(6))}`])) : {});
@@ -126,7 +126,7 @@ export const priceError = (p) => (p == null || (p >= MIN_PRICE && p <= MAX_PRICE
 /** What a paid app would earn: per 1,000 calls, and a month at a number of calls a day (a slider). */
 function Earnings({ price, setPrice, rates, disabled }) {
   const [calls, setCalls] = useState(300);
-  const fee = (rates?.feeBps ?? 1000) / 10_000;
+  const fee = (rates?.feeBps ?? 0) / 10_000;
   const month = calls * 30, gross = month * price;
   const serving = rates ? (rates.per1kSearches * month) / 1000 : null;
   return (
@@ -144,7 +144,7 @@ function Earnings({ price, setPrice, rates, disabled }) {
         <span className={styles.sliderValue}>{calls.toLocaleString()}</span>
       </label>
       <p className={styles.controlNote}>
-        1,000 calls: {usd(price * 1000)} paid, {usd(price * 1000 * fee)} to Fangorn ({Math.round(fee * 100)}%), <b>{usd(price * 1000 * (1 - fee))} to you</b>.
+        1,000 calls: {fee > 0 && <>{usd(price * 1000)} paid, {usd(price * 1000 * fee)} to Fangorn ({Math.round(fee * 100)}%), </>}<b>{usd(price * 1000 * (1 - fee))} to you</b>.
       </p>
       <p className={styles.controlNote}>
         A month at {calls.toLocaleString()} a day: <b>{usd(gross * (1 - fee))} to you</b>
@@ -160,7 +160,7 @@ function Earnings({ price, setPrice, rates, disabled }) {
 export function AccessField({ price, onChange, rates, disabled, id = 'access' }) {
   const [last, setLast] = useState(price ?? 0.01); // the price to come back to after switching to public and back
   const paid = price != null;
-  const testnet = rates?.network === 'eip155:84532';
+  const testnet = rates?.network === 'eip155:84532', fee = rates?.feeBps > 0;
   const set = (p) => { setLast(p); onChange(p); };
   return (
     <div className={styles.field}>
@@ -183,8 +183,9 @@ export function AccessField({ price, onChange, rates, disabled, id = 'access' })
         {priceError(price) && <p className={styles.formError} role="alert">{priceError(price)}</p>}
         <Earnings price={price || MIN_PRICE} setPrice={set} rates={rates} disabled={disabled} />
         <p className={styles.controlNote}>
-          Paid{testnet ? ' in test USDC on Base Sepolia' : ' on Base'} into a split contract that sends you your share and
-          Fangorn its fee; Fangorn never holds your earnings. Your records stay public on Fangorn: what’s sold is this app’s search.
+          Paid{testnet ? ' in test USDC on Base Sepolia' : ' on Base'}{fee
+            ? ' into a split contract that sends you your share and Fangorn its fee'
+            : ' straight to your wallet, with no fee taken'}; Fangorn never holds your earnings. Your records stay public on Fangorn: what’s sold is this app’s search.
         </p>
       </>}
     </div>

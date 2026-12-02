@@ -44,7 +44,7 @@
 //
 // Bindings: ASSETS; KV GRANTS and DEPLOYS; Durable Object METER (class Meter: each account's usage and plan); service
 // POOL (westmarch-pool). Vars: PRIVY_APP_ID, PAY_TO (Fangorn's treasury: plan and pay-as-you-go payments, and Fangorn's
-// side of each split), X402_NETWORK (default eip155:8453, Base), X402_FACILITATOR (default PayAI), FEE_BPS (1000),
+// side of each split), X402_NETWORK (default eip155:8453, Base), X402_FACILITATOR (default PayAI), FEE_BPS (default 0: no fee, no splits),
 // BASE_RPC_URL?, REGISTRY_URL?, COMP_ADDRESSES? (testnet: pro without paying, see compOf), DEPLOYMENT? (JSON: another deployment of Base Sepolia, e.g. a local sandbox chain).
 // Sandbox only (never production, only on localhost): SANDBOX_KEYS (JSON { name: private key }) signs in place of Privy,
 // and POST /api/dev/token { who } issues those names' Fangorn tokens. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY, POOL_ADMIN_TOKEN (the pool's ADMIN_TOKEN), SPLITS_KEY
@@ -62,7 +62,8 @@ import { billAll, ratesOf, MARKUP, MIN_BALANCE, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS 
 import { poolOf } from './pool.js';
 import { cardFor, cardPathOf, bindCard } from './cards.js';
 import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
-import { splits, FEE_BPS } from './splits.js';
+import { splits } from './splits.js';
+import { getAddress } from 'viem';
 import { mcp } from './mcp.js';
 import { fakePool } from './mockpool.js';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -206,6 +207,10 @@ const whoOf = async (req, env) => {
   return local ? { kind: 'global', ...local } : t && !t.startsWith('fgn_') ? { kind: 'global', ...await walletOf(privyOf(env), t) } : t;
 };
 
+// Fangorn's fee on what apps sell over x402, in bps. 0 (for now): no fee and no splits, sales go straight to the
+// owner's wallet. Set FEE_BPS to take one again: each owner then gets a split (worker/splits.js), which needs PAY_TO and SPLITS_KEY.
+const feeOf = (env) => (env.FEE_BPS ? Number(env.FEE_BPS) : 0);
+
 // `req`/`ctx`: the caller's request, so a new app's agent card can be bound on their wallet. Without them, no cards.
 const appsOf = (env, site, req, ctx) => {
   const pay = x402Of(env);
@@ -213,9 +218,10 @@ const appsOf = (env, site, req, ctx) => {
   return apps({
     pool: poolFrom(env),
     plan: async (address) => (await meterOf(env)(address).state()).plan,
-    payToFor: (owner) => {
+    payToFor: async (owner) => {
+      if (!feeOf(env)) return { payTo: getAddress(owner) };
       if (!env.PAY_TO) throw fail(503, 'selling is not set up yet (PAY_TO)');
-      made ??= splits({ key: env.SPLITS_KEY, treasury: env.PAY_TO, feeBps: env.FEE_BPS != null ? Number(env.FEE_BPS) : FEE_BPS, network: pay.network, rpcUrl: env.BASE_RPC_URL || undefined });
+      made ??= splits({ key: env.SPLITS_KEY, treasury: env.PAY_TO, feeBps: feeOf(env), network: pay.network, rpcUrl: env.BASE_RPC_URL || undefined });
       return made.payToFor(owner);
     },
     x402: pay, chain: chain(), site,
@@ -332,7 +338,7 @@ async function api(req, env, ctx, path) {
   }
   if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env), body);
   if (path === '/api/balance' && req.method === 'POST') return topUp(req, env, await callerOf(req, env), body, new URL(req.url).origin);
-  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, network: x402Of(env).network, feeBps: env.FEE_BPS != null ? Number(env.FEE_BPS) : FEE_BPS, metered: meteredOf(env), ...(!meteredOf(env) && { freeApps: FREE_TIER_APPS }) });
+  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, network: x402Of(env).network, feeBps: feeOf(env), metered: meteredOf(env), ...(!meteredOf(env) && { freeApps: FREE_TIER_APPS }) });
   if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin, req, ctx), req.method, path, await callerOf(req, env), body));
   if (path === '/api/grants') {
     const who = await walletOf(privyOf(env), bearer(req));
