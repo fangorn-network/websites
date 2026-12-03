@@ -59,7 +59,7 @@ import { deployedNetwork } from '@fangorn-network/westmarch/core/network';
 import { grants, appOf, reposOf, perDayOf, updateFor, allows, scopesOf, MAX_BATCH, PER_DAY as PER_DAY_DEFAULT } from './grants.js';
 import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy.js';
 import { apps, route as appsRoute, FREE_TIER_APPS } from './apps.js';
-import { publish, receiptOf, personalName, personalConfig, ensurePersonal } from './gateway.js';
+import { publish, mcpPublish, receiptOf, personalName, personalConfig, ensurePersonal } from './gateway.js';
 import { meter, PLANS, MAX_MONTHS, usd } from './meter.js';
 import { billAll, ratesOf, MARKUP, MIN_BALANCE, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS } from './billing.js';
 import { poolOf } from './pool.js';
@@ -463,6 +463,17 @@ export default {
         const body = await req.json().catch(() => null);
         if (!body || typeof body !== 'object') return withCors(json({ error: 'the body is { repo, record } | { repo, records } | { commits }' }, 400));
         return withCors(await publish(gatewayOf(env, ctx, path, url.origin), bearer(req), { ...body, app: ownPublish[1] }, req));
+      }
+      // The same for an app's /mcp: its `publish` tool, with a Fangorn token, goes through the gateway (worker/gateway.js
+      // mcpPublish); every other message, and every other token, goes on to the app.
+      const ownMcp = req.method === 'POST' && path.match(/^\/apps\/([a-z0-9-]+)\/mcp$/);
+      if (ownMcp && bearer(req)?.startsWith('fgn_g_')) {
+        const text = await req.text();
+        let msg = null;
+        try { msg = JSON.parse(text); } catch { /* not JSON: the app answers it */ }
+        const out = await mcpPublish(gatewayOf(env, ctx, `/apps/${ownMcp[1]}/publish`, url.origin), bearer(req), msg, req, ownMcp[1]);
+        if (out) return withCors(json(out));
+        req = new Request(req.url, { method: req.method, headers: req.headers, body: text });
       }
       // A pooled app's routes under this site, for apps without a hostname of their own.
       if (/^\/apps\/[a-z0-9-]+(\/|$)/.test(path)) {
