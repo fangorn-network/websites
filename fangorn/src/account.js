@@ -202,6 +202,14 @@ export async function readApps(publisher, repos, net = DEFAULT_NET) {
 /** A record id the SDK takes: printable ASCII, no spaces, at most 256 characters. */
 export const recordId = (s) => String(s).replace(/[^\x21-\x7e]+/g, '-').slice(0, 256) || '-';
 
+/**
+ * A random record id. Ids go on chain in the clear even when the payload is sealed, so in `me` (private) a record's id
+ * must say nothing: its name lives in the payload (westmarch docs/SECURITY_AUDIT.md H3).
+ */
+export const opaqueId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+/** Records with random ids, for a private repo. A row's own `id` column stays in its payload. */
+export const withOpaqueIds = (records) => records.map((r) => ({ ...r, id: opaqueId() }));
+
 /** CSV text → rows of strings. Quoted fields may hold commas, newlines and "" escapes. */
 export function parseCsv(text) {
   const rows = [[]];

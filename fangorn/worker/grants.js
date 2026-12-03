@@ -28,6 +28,10 @@
 //                     are for `site` (fangorn.network's own endpoints) and `pool:<their personal app>`. The site's routes take
 //                     a token only for `site`; /api/grant?aud=… answers only for a token whose aud has it. A token made before
 //                     audiences has none recorded: good anywhere, until it's replaced.
+//   session  fgn_s_…  held by fangorn.network itself, never shown: it reads a person's private personal app for their
+//                     signed-in account page (worker/mine.js). Scope me, audience that app alone (so the site's own routes
+//                     refuse it), gone after SESSION_TTL; not listed, so not revoked on its own. It answers /api/grant as a
+//                     global token, which is all westmarch's private gate asks.
 //   derived  fgn_d_…  minted by /api/publish for one forward: one app, the repos in that call, that many signatures,
 //                     and gone after `exp` (KV drops it too). It looks like a per-app grant to the app it's sent to, so
 //                     westmarch needs no change to take publishes through fangorn.network.
@@ -37,7 +41,8 @@ import { UPDATE_TYPES, dataDomain } from '@fangorn-network/sdk/lib/contracts/dat
 export const PER_DAY = 100; // signatures per grant per UTC day, unless the app asks for another cap
 export const MAX_PER_DAY = 10_000;
 export const MAX_BATCH = 50; // updates one /api/sign call may sign
-export const DERIVED_TTL = 300; // seconds a derived grant lives (KV's expirationTtl is at least 60)
+export const DERIVED_TTL = 300;
+export const SESSION_TTL = 300; // seconds a session token lives // seconds a derived grant lives (KV's expirationTtl is at least 60)
 // A repo name, or a prefix ending in * (at least one character before it: no grant covers every repo).
 const REPO = /^[a-z0-9][a-z0-9._-]{0,62}\*?$/i;
 
@@ -157,7 +162,7 @@ export function grants(kv) {
       const presets = [];
       for (const p of Object.keys(PRESETS)) {
         const hash = await kv.get(indexOf(user, p)), g = hash && JSON.parse((await kv.get(`grant:${hash}`)) ?? 'null');
-        if (g) presets.push({ id: `preset:${p}`, name: p === 'agent' ? 'Full agent' : 'Your data', preset: p, created: g.created ?? null, legacy: true });
+        if (g) presets.push({ id: `preset:${p}`, name: p === 'agent' ? 'Older token (everything)' : 'Older token (your data)', preset: p, created: g.created ?? null, legacy: true });
       }
       return [...named, ...presets];
     },
@@ -179,6 +184,14 @@ export function grants(kv) {
         for (const t of await this.named(user)) await kv.delete(`grant:${t.hash}`);
         await kv.delete(namedIndex(user));
       }
+    },
+    /** A session token for `aud` (one audience: a personal app), scope me, gone after `ttl` seconds. */
+    async issueSession({ address, wallet, user }, aud, ttl = SESSION_TTL) {
+      if (typeof aud !== 'string' || !aud.startsWith('pool:') || aud === 'pool:') throw new Error('aud: one pooled app (pool:<name>)');
+      const token = 'fgn_s_' + hex(crypto.getRandomValues(new Uint8Array(24)));
+      await kv.put(`grant:${await sha256(token)}`, JSON.stringify({ kind: 'global', session: true, address, wallet, user, scopes: ['me'], aud: [aud], exp: Date.now() + ttl * 1000 }),
+        { expirationTtl: Math.max(60, ttl) });
+      return token;
     },
     /** A derived grant for one forward from a global grant: `app` (an origin or pool path), `repos`, `n` signatures. */
     async derive(parent, app, repos, n, ttl = DERIVED_TTL) {

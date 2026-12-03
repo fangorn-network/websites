@@ -21,6 +21,17 @@ export function fakePool({ apps = {}, publish } = {}) {
         return new Response(a ? `<!doctype html><meta charset="utf-8"><title>${app[1]}</title><body style="font:16px system-ui;padding:40px"><h1>${app[1]}</h1><p>Local mock of a pool app. It follows:</p><ul>${(a.config.follow ?? []).map((f) => `<li>${f}</li>`).join('')}</ul>` : 'no such app', { status: a ? 200 : 404, headers: { 'content-type': 'text/html' } });
       }
       if (app[2] === '/publish') { published.push({ app: app[1], auth: init.headers.authorization, body }); return publish ? publish(app[1], init.headers.authorization, body) : ok({ publisher: '0xpub', repo: body.repo, cids: {}, txHash: '0xtx' }); }
+      // A private app's reads (westmarch src/indexer/reads.js), over what was published into it here.
+      const rows = published.filter((p) => p.app === app[1]).flatMap(({ body: b }) => (b.records ?? (b.record ? [b.record] : [])).map((r) => ({ publisher: (apps[app[1]]?.owner ?? '0xpub'), repo: b.repo, cid: 'bafy', ...r, ...(b.file && { file: b.file }) })));
+      const latest = [...new Map(rows.map((r) => [r.id, r])).values()].map(({ file, ...r }) => r);
+      if (app[2] === '/view.json') return ok({ records: latest });
+      if (app[2] === '/search') { const q = (u.searchParams.get('q') ?? '').toLowerCase(); return ok(latest.filter((r) => JSON.stringify(r).toLowerCase().includes(q)).map((r) => ({ ...r, score: 1 }))); }
+      const file = app[2]?.match(/^\/file\/[^/]+\/[^/]+\/(.+)$/);
+      if (file) {
+        const hit = [...rows].reverse().find((r) => r.id === decodeURIComponent(file[1]));
+        if (!hit?.file) return ok({ error: 'no file' }, 404);
+        return new Response(Uint8Array.from(atob(hit.file.base64), (c) => c.charCodeAt(0)), { headers: { 'content-type': hit.file.mime ?? 'application/octet-stream', 'content-disposition': 'attachment' } });
+      }
       return ok({ app: app[1] });
     }
     if (u.pathname === '/_pool/routes') {

@@ -118,7 +118,7 @@ export async function publish(ctx, token, body, req, { unmetered = false } = {})
   const shape = shapeOf(body);
   // Scopes (worker/grants.js): `me` is enough for their `me` repo; anything else needs `publish`.
   const others = shape.repos.filter((r) => r !== PERSONAL_REPO);
-  if (others.length && !allows(g, 'publish')) throw fail(403, `this token publishes only into "${PERSONAL_REPO}": make a "Full agent" token at ${site}/#/account to publish into ${others.join(', ')}`);
+  if (others.length && !allows(g, 'publish')) throw fail(403, `this token publishes only into "${PERSONAL_REPO}": connect an agent with a token that can do "Everything" at ${site}/#/account to publish into ${others.join(', ')}`);
   if (!others.length && !allows(g, 'me') && !allows(g, 'publish')) throw fail(403, `this token can't publish into "${PERSONAL_REPO}"`);
   const address = g.address, meter = ctx.meter(address);
   const plan = (await meter.state()).plan;

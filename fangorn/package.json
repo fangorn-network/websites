@@ -9,7 +9,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node src/fangorn.test.mjs && node worker/grants.test.mjs && node worker/deploy.test.mjs && node worker/apps.test.mjs && node worker/meter.test.mjs && node worker/billing.test.mjs && node worker/cards.test.mjs && node worker/gateway.test.mjs && node worker/mcp.test.mjs && node worker/splits.test.mjs"
+    "test": "node src/fangorn.test.mjs && node worker/grants.test.mjs && node worker/deploy.test.mjs && node worker/apps.test.mjs && node worker/meter.test.mjs && node worker/billing.test.mjs && node worker/cards.test.mjs && node worker/gateway.test.mjs && node worker/mine.test.mjs && node worker/agentApps.test.mjs && node worker/mcp.test.mjs && node worker/splits.test.mjs"
   },
   "dependencies": {
     "@fangorn-network/sdk": "^0.2.4",

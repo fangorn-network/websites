@@ -6,7 +6,8 @@
 // own added (publish, whoami, usage), so one MCP server finds, reads and publishes.
 //
 //   GET    /api/repos?q=&publisher=&k=   → { stitch, repos }: repos by meaning, or newest first without q  (its /repos)
-//   POST   /mcp                          the registry's tools (find, repo, read, …) + publish, whoami, usage
+//   POST   /mcp                          the registry's tools (find, repo, read, …) + publish, whoami, usage, my_search, my_get,
+//                                        create_app, update_app, remove_app (worker/mcp.js)
 //
 // A person's Fangorn token (fgn_g_…, worker/grants.js) works on every endpoint below that takes one:
 //   POST   /api/tokens  { preset? }      Authorization: <Privy access token>  → { token, address, preset, scopes }: a new
@@ -15,6 +16,7 @@
 // Scopes (worker/grants.js): me (their `me` repo, read and publish), publish (any of their repos), apps (make, change,
 // remove and pay for apps: /api/apps, /api/balance, /api/plan). Publishing past `me` needs publish; a signed-in session has all.
 //   GET    /api/me                       Fangorn token or Privy  → { address, plan, paidThrough, usage, limits, apps }
+//   GET    /api/me/records | /api/me/search?q= | /api/me/file/<id>   Privy  → their `me` repo, opened (worker/mine.js)
 //   POST   /api/publish (also /publish)  Fangorn token  → into the caller's repos, wherever they're hosted (worker/gateway.js)
 //   POST   /api/plan  { months }         Fangorn token or Privy  [PAYMENT-SIGNATURE]  → the pro plan, paid over x402 (not offered)
 //   POST   /api/balance { usd }          Fangorn token or Privy  [PAYMENT-SIGNATURE]  → { balance }: a top-up for apps, over x402
@@ -68,6 +70,8 @@ import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js
 import { splits } from './splits.js';
 import { getAddress } from 'viem';
 import { mcp } from './mcp.js';
+import { mine, personalCall } from './mine.js';
+import { runAppTool } from './agentApps.js';
 import { fakePool } from './mockpool.js';
 import { privateKeyToAccount } from 'viem/accounts';
 
@@ -127,14 +131,15 @@ async function addressOf(privy, accessToken) {
  * (worker/grants.js); a signed-in session allows everything.
  */
 async function callerOf(req, env, scope) {
-  const local = localCaller(env, req);
-  if (local) return local.address;
   const t = bearer(req);
+  // A Fangorn token is checked as itself, also in local mode, so agents can be tried locally; anything else is the local caller there.
+  const local = t?.startsWith('fgn_') ? null : localCaller(env, req);
+  if (local) return local.address;
   if (!t) throw fail(401, 'Authorization: Bearer <your Fangorn token>');
   if (t.startsWith('fgn_')) {
     const g = await grants(env.GRANTS).ofFor(t, SITE_AUD);
     if (!g || g.kind !== 'global') throw fail(401, 'not a Fangorn token for fangorn.network: make one at fangorn.network/#/account');
-    if (scope && !allows(g, scope)) throw fail(403, `this token can't manage or pay for apps: make a "Full agent" token at fangorn.network/#/account`);
+    if (scope && !allows(g, scope)) throw fail(403, `this token can't manage or pay for apps: connect an agent with a token that can do "Everything" at fangorn.network/#/account`);
     return g.address;
   }
   return addressOf(privyOf(env), t);
@@ -203,6 +208,10 @@ function wallFor(env, route, description) {
   if (!walls.has(key)) walls.set(key, priced(route, { payTo: env.PAY_TO, network, facilitator: fac, description }));
   return walls.get(key);
 }
+
+// One reader per isolate, so its session tokens are reused (worker/mine.js).
+let reader;
+const mineOf = (env) => (reader ??= mine({ pool: poolFrom(env), grants: grants(env.GRANTS) }));
 
 /** Gateway context for /api/publish and MCP publish. */
 const meteredOf = (env) => env.BILLING === 'metered';
@@ -345,6 +354,11 @@ async function api(req, env, ctx, path) {
       return json({});
     }
   }
+  // The account page reading its own `me` (worker/mine.js): a signed-in session only. Agents read their personal app directly.
+  if (req.method === 'GET' && (path === '/api/me/records' || path === '/api/me/search' || path.startsWith('/api/me/file/'))) {
+    const who = localCaller(env, req) ?? await walletOf(privyOf(env), bearer(req));
+    return withCors(await mineOf(env)(who, path, new URL(req.url).search));
+  }
   if (path === '/api/me' && req.method === 'GET') return json(await me(env, await callerOf(req, env), new URL(req.url).origin));
   // The account page, at sign-in: make sure their personal app exists, then the same as GET /api/me.
   if (path === '/api/me/app' && req.method === 'POST') {
@@ -432,6 +446,20 @@ async function health(env) {
   };
 }
 
+/**
+ * MCP my_search / my_get: their personal app's own search or get, called with their token as is (the app checks it for
+ * itself: worker/grants.js presetAud makes it good there). The token must be theirs for the site (callerOf), so we know
+ * whose app to ask. → the app's tool result.
+ */
+async function personalTool(env, token, tool, args) {
+  const address = await callerOf(new Request('https://fangorn.network/mcp', { headers: { authorization: `Bearer ${token}` } }), env);
+  const call = personalCall(address, tool, args);
+  const res = await poolFrom(env).app(personalName(address), '/mcp', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(call) });
+  const out = await res.json().catch(() => null);
+  if (out?.result) return out.result;
+  return { isError: true, content: [{ type: 'text', text: out?.error?.message ?? out?.error ?? `your personal app answered ${res.status}` }] };
+}
+
 /** /mcp and /api/repos: the registry's own /mcp and /repos, as they answer. */
 async function registry(req, path, env) {
   const u = new URL(req.url), to = new URL(path === '/mcp' ? '/mcp' : '/repos', env?.REGISTRY_URL || REGISTRY);
@@ -453,6 +481,11 @@ export default {
           publish: async (token, body, r) => publish(gatewayOf(env, ctx, '/mcp', url.origin), token, body, r),
           site: url.origin,
           me: async (token) => me(env, await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env), url.origin),
+          personal: async (token, tool, args) => personalTool(env, token, tool, args),
+          appTool: async (token, tool, args) => {
+            const as = new Request(req.url, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+            return runAppTool(appsOf(env, url.origin, as, ctx), await callerOf(as, env, 'apps'), tool, args);
+          },
           json,
         });
       }

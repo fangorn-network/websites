@@ -1355,3 +1355,42 @@ button.tabOn { border-bottom-color: var(--hi); }
 .sliderValue { font-size: 13px; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
 .pricingEdit { margin: 8px 0 12px; }
 textarea.input { resize: vertical; font: inherit; }
+
+/* Your data (MyData.jsx) */
+.mineSearch { display: flex; gap: 8px; align-items: center; margin: 4px 0 12px; }
+.mineSearch .input { flex: 1; }
+.mineList { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.mineItem {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mineItem:hover, .mineItem:focus-visible { background: var(--s1); }
+.mineItem .cellName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thumb {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  background: var(--s2, var(--s1));
+  color: var(--sub);
+  font-size: 10px;
+  text-transform: uppercase;
+  object-fit: cover;
+}
+.preview { display: block; width: 100%; max-height: 360px; min-height: 120px; object-fit: contain; border-radius: 8px; background: var(--s1); margin-bottom: 12px; }
+
+/* Agents (Agents.jsx) */
+.tokenList { list-style: none; margin: 0; padding: 0; }
+.tokenList .appRow .controlNote { flex: 1; }

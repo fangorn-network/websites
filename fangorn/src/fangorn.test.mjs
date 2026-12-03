@@ -71,6 +71,16 @@ assert.equal(r.records[0].payload.title, "That boi ain't right_.jpg", 'the title
 assert.equal(parseRecords('id,t\nné e,1\n', 'x.csv').records[0].id, 'n-e', 'a CSV id is cleaned too');
 await assert.rejects(readFiles([new File(['x'], 'a b.png'), new File(['y'], 'a-b.png')]), /share a name/);
 
+// Private repos: random ids, the name only in the payload (SECURITY_AUDIT.md H3).
+const { opaqueId, withOpaqueIds } = await import('./account.js');
+assert.match(opaqueId(), /^[0-9a-f]{24}$/);
+assert.notEqual(opaqueId(), opaqueId());
+r = withOpaqueIds((await readFiles([pdf, new File(['id,t\nsecret-plan,1\n'], 'plans.csv')])).records);
+assert.ok(r.every((x) => /^[0-9a-f]{24}$/.test(x.id)), 'no file name or row id survives in an id');
+assert.equal(new Set(r.map((x) => x.id)).size, r.length);
+assert.equal(r[0].payload.title, 'report.pdf');
+assert.equal(r[1].payload.id, 'secret-plan', 'a row keeps its own id column in its payload');
+
 // A record as its page shows it: its title, type and fields.
 const { toListing, blockTime } = await import('./account.js');
 assert.deepEqual(toListing({ id: 'kelp', payload: { title: 'Kelp', text: 'otters' } }), { id: 'kelp', title: 'Kelp', type: 'record', fields: { title: 'Kelp', text: 'otters' } });
