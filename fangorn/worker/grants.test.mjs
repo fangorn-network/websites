@@ -112,3 +112,87 @@ console.log('ok: grants');
   assert.equal(await store.of(agent), null);
   console.log('ok: token scopes');
 }
+
+// Audiences and named tokens (westmarch docs/SECURITY_AUDIT.md H1).
+{
+  const m = new Map(), kv = { get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } };
+  const { grants: G, forAudience, tokenName, SITE_AUD, MAX_NAMED } = await import('./grants.js');
+  const store = G(kv), who = { address: '0xAbC0000000000000000000000000000000000002', wallet: 'w2', user: 'u2' };
+  const aud = [SITE_AUD, 'pool:u-abc'];
+
+  // A token is good only for its audience; one with none recorded (from before audiences) is good anywhere.
+  const t = await store.issueGlobal(who, 'data', { aud });
+  assert.deepEqual((await store.of(t)).aud, aud);
+  assert.ok(await store.ofFor(t, SITE_AUD));
+  assert.ok(await store.ofFor(t, 'pool:u-abc'));
+  assert.equal(await store.ofFor(t, 'pool:shop'), null);
+  assert.equal(await store.ofFor(t, 'https://evil.example'), null);
+  const old = await store.issueGlobal(who, 'agent');
+  assert.ok(await store.ofFor(old, 'pool:anything'));
+  assert.ok(forAudience({ app: 'https://x', repos: ['a'] }, SITE_AUD)); // an app's grant has no aud: unaffected
+  await assert.rejects(store.issueGlobal(who, 'data', { aud: [] }), /aud/);
+  await assert.rejects(store.issueGlobal(who, 'data', { aud: 'site' }), /aud/);
+  await assert.rejects(store.issueGlobal(who, 'data', { aud: [''] }), /aud/);
+
+  // Named tokens: several at once, each revoked on its own, never replacing another.
+  const laptop = await store.issueGlobal(who, 'data', { aud, name: '  Claude Code · laptop ' });
+  const cursor = await store.issueGlobal(who, 'data', { aud, name: 'Cursor' });
+  assert.ok(await store.of(laptop) && await store.of(cursor), 'a second named token leaves the first working');
+  assert.ok(await store.of(t), "and leaves the preset's token alone");
+  const listed = await store.listGlobal('u2');
+  assert.deepEqual(listed.filter((x) => !x.legacy).map((x) => [x.name, x.preset]), [['Claude Code · laptop', 'data'], ['Cursor', 'data']]);
+  assert.deepEqual(listed.filter((x) => x.legacy).map((x) => x.id).sort(), ['preset:agent', 'preset:data']);
+  assert.ok(listed.every((x) => !('hash' in x)), 'the list never carries a hash');
+  assert.ok(!JSON.stringify(listed).includes(laptop), 'nor a token');
+  const laptopId = listed.find((x) => x.name.startsWith('Claude')).id;
+  await store.revokeNamed('u2', laptopId);
+  assert.equal(await store.of(laptop), null);
+  assert.ok(await store.of(cursor), 'revoking one leaves the other');
+  await assert.rejects(store.revokeNamed('u2', laptopId), /no such token/);
+  await assert.rejects(store.revokeNamed('u2', 'nope'), /no such token/);
+  await store.revokeNamed('u2', 'preset:data');
+  assert.equal(await store.of(t), null);
+
+  // A named token that fell out of its owner's list (a race) doesn't work: it fails closed.
+  const orphan = await store.issueGlobal(who, 'data', { aud, name: 'orphan' });
+  m.set('user:u2:tokens', JSON.stringify((await store.named('u2')).filter((x) => x.name !== 'orphan')));
+  assert.equal(await store.of(orphan), null);
+  // Nor does one another person's list happens to name (the list is per user, the grant names its user).
+  const other = { address: '0xAbC0000000000000000000000000000000000003', wallet: 'w3', user: 'u3' };
+  const theirs = await store.issueGlobal(other, 'data', { name: 'mine' });
+  m.set('user:u2:tokens', JSON.stringify([...(await store.named('u2')), ...(await store.named('u3'))]));
+  m.delete('user:u3:tokens');
+  assert.equal(await store.of(theirs), null, "a token is checked against its own user's list only");
+
+  // Names are checked; the cap holds; revoking everything takes named tokens too.
+  assert.equal(tokenName('  x '), 'x');
+  assert.throws(() => tokenName(''), /name/);
+  assert.throws(() => tokenName('a'.repeat(61)), /name/);
+  assert.throws(() => tokenName('bad\nname'), /name/);
+  assert.throws(() => tokenName(42), /name/);
+  m.delete('user:u2:tokens');
+  const many = [];
+  for (let i = 0; i < MAX_NAMED; i++) many.push(await store.issueGlobal(who, 'data', { name: `agent ${i}` }));
+  await assert.rejects(store.issueGlobal(who, 'data', { name: 'one too many' }), new RegExp(`${MAX_NAMED} tokens`));
+  await store.revokeGlobal('u2');
+  for (const tok of [...many, cursor, old]) assert.equal(await store.of(tok), null);
+  assert.deepEqual(await store.listGlobal('u2'), []);
+  console.log('ok: audiences and named tokens');
+}
+
+// GET /api/grant's answer, by audience.
+{
+  const { grantView, PER_DAY } = await import('./grants.js');
+  const A = '0xAbC0000000000000000000000000000000000004';
+  const bound = { kind: 'global', address: A, scopes: ['me'], aud: ['site', 'pool:u-abc'] };
+  assert.equal(grantView(null, 'pool:u-abc').status, 401);
+  assert.deepEqual(grantView(bound, 'pool:u-abc'), { status: 200, body: { address: A, kind: 'global', scopes: ['me'], aud: ['site', 'pool:u-abc'], app: null, repos: [], perDay: 0 } });
+  assert.equal(grantView(bound, 'pool:shop').status, 401, 'another app');
+  assert.equal(grantView(bound, null).status, 401, 'an app that does not say who it is');
+  assert.equal(grantView(bound, '').status, 401);
+  const old = { kind: 'global', address: A };
+  assert.equal(grantView(old, null).status, 200, 'a token from before audiences answers as before');
+  assert.equal(grantView(old, 'pool:anything').status, 200);
+  assert.deepEqual(grantView({ address: A, app: 'https://x', repos: ['a'] }, null).body, { address: A, app: 'https://x', repos: ['a'], perDay: PER_DAY });
+  console.log('ok: /api/grant by audience');
+}

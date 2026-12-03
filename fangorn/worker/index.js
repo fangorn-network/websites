@@ -56,7 +56,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { PrivyClient } from '@privy-io/node';
 import { deployedNetwork } from '@fangorn-network/westmarch/core/network';
-import { grants, appOf, reposOf, perDayOf, updateFor, allows, scopesOf, MAX_BATCH, PER_DAY as PER_DAY_DEFAULT } from './grants.js';
+import { grants, appOf, reposOf, perDayOf, updateFor, allows, scopesOf, grantView, SITE_AUD, MAX_BATCH } from './grants.js';
 import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy.js';
 import { apps, route as appsRoute, FREE_TIER_APPS } from './apps.js';
 import { publish, mcpPublish, receiptOf, personalName, personalConfig, ensurePersonal } from './gateway.js';
@@ -132,13 +132,16 @@ async function callerOf(req, env, scope) {
   const t = bearer(req);
   if (!t) throw fail(401, 'Authorization: Bearer <your Fangorn token>');
   if (t.startsWith('fgn_')) {
-    const g = await grants(env.GRANTS).of(t);
-    if (!g || g.kind !== 'global') throw fail(401, 'not a Fangorn token: make one at fangorn.network/#/account');
+    const g = await grants(env.GRANTS).ofFor(t, SITE_AUD);
+    if (!g || g.kind !== 'global') throw fail(401, 'not a Fangorn token for fangorn.network: make one at fangorn.network/#/account');
     if (scope && !allows(g, scope)) throw fail(403, `this token can't manage or pay for apps: make a "Full agent" token at fangorn.network/#/account`);
     return g.address;
   }
   return addressOf(privyOf(env), t);
 }
+
+/** Where the presets' tokens are good: fangorn.network itself, and the person's private personal app in the pool. */
+const presetAud = (address) => [SITE_AUD, `pool:${personalName(address)}`];
 
 /** The network /api/sign signs for: Base Sepolia, or another deployment of it (DEPLOYMENT, JSON, e.g. a local sandbox chain). */
 const signingNetwork = (env) => deployedNetwork('baseSepolia', env.DEPLOYMENT);
@@ -324,15 +327,23 @@ async function api(req, env, ctx, path) {
     const keys = sandboxOf(env, req), account = keys?.[body.who];
     if (!keys) return json({ error: 'not found' }, 404);
     if (!account) return json({ error: `who: one of ${Object.keys(keys).join(', ')}` }, 400);
-    return json({ token: await store.issueGlobal({ address: account.address, wallet: `sandbox:${body.who}`, user: `sandbox:${body.who}` }), address: account.address });
+    return json({ token: await store.issueGlobal({ address: account.address, wallet: `sandbox:${body.who}`, user: `sandbox:${body.who}` }, 'agent', { aud: presetAud(account.address) }), address: account.address });
   }
   if (path === '/api/tokens') {
     const who = localCaller(env, req) ?? await walletOf(privyOf(env), bearer(req));
+    if (req.method === 'GET') return json({ tokens: await store.listGlobal(who.user) });
     if (req.method === 'POST') {
-      const preset = body.preset ?? 'agent', token = await store.issueGlobal(who, preset);
-      return json({ token, address: who.address, preset, scopes: scopesOf(await store.of(token)) });
+      // For fangorn.network and their personal app (the presets' audience). `name`: one more named token, else the
+      // preset's one (replacing the last).
+      const preset = body.preset ?? 'agent', token = await store.issueGlobal(who, preset, { aud: presetAud(who.address), name: body.name });
+      const g = await store.of(token);
+      return json({ token, address: who.address, preset, scopes: scopesOf(g), aud: g.aud, ...(g.id && { id: g.id, name: g.name }) });
     }
-    if (req.method === 'DELETE') { await store.revokeGlobal(who.user, body.preset); return json({}); }
+    if (req.method === 'DELETE') {
+      if (body.id !== undefined) await store.revokeNamed(who.user, body.id);
+      else await store.revokeGlobal(who.user, body.preset);
+      return json({});
+    }
   }
   if (path === '/api/me' && req.method === 'GET') return json(await me(env, await callerOf(req, env), new URL(req.url).origin));
   // The account page, at sign-in: make sure their personal app exists, then the same as GET /api/me.
@@ -367,12 +378,8 @@ async function api(req, env, ctx, path) {
     catch (e) { if (e.status === 402) return json(e.body, 402); throw e; }
   }
   if (path === '/api/grant' && req.method === 'GET') {
-    const g = await store.of(bearer(req));
-    if (!g) return json({ error: 'no such grant: connect again' }, 401);
-    // A Fangorn token says whose it is and its scopes, and covers no repo: an app handed one can't publish with it.
-    // (A private personal app reads this: it serves the owner's token when it has the `me` scope.)
-    if (g.kind === 'global') return json({ address: g.address, kind: 'global', scopes: scopesOf(g), app: null, repos: [], perDay: 0 });
-    return json({ address: g.address, app: g.app, repos: g.repos, perDay: g.perDay ?? PER_DAY_DEFAULT });
+    const { status, body: out } = grantView(await store.of(bearer(req)), new URL(req.url).searchParams.get('aud'));
+    return json(out, status);
   }
   // { message } → { signature }, or { messages: [...] } → { signatures: [...] } (up to MAX_BATCH, all or none).
   if (path === '/api/sign' && req.method === 'POST') {

@@ -16,7 +16,7 @@ const RECORD = { type: 'object', required: ['id', 'type'], properties: {
 export const TOOLS = [
   {
     name: 'publish',
-    description: "Publish records into the person's own repo on Fangorn, permanently, signed by their wallet. Into `me` it's private: encrypted, and read only by them, through their personal app's MCP (whoami lists it). Into any other repo it's public. Show them what will be published first. Fangorn pays the gas and storage within their plan; it goes wherever the repo is hosted (an app that follows it, or their personal app). Past the plan, the result says what one publish costs (USDC on Base, x402): pay with `payment`. The answer has each record's cid and the transaction.",
+    description: "Publish records into the person's own repo on Fangorn, permanently, signed by their wallet. Into `me` it's private: encrypted, and read only by them, through their personal app's MCP (whoami lists it). Into any other repo it's public. In `me`, record ids, types and sizes stay public even though the content is sealed: give each record an opaque id (a random one, e.g. a UUID) and put its name in the payload (`title`), never a file name or anything revealing. Show them what will be published first. Fangorn pays the gas and storage within their plan; it goes wherever the repo is hosted (an app that follows it, or their personal app). Past the plan, the result says what one publish costs (USDC on Base, x402): pay with `payment`. The answer has each record's cid and the transaction.",
     inputSchema: { type: 'object', required: ['repo'], properties: {
       repo: { type: 'string', description: 'Which of their repos' },
       record: RECORD,
