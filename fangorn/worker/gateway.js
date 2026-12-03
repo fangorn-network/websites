@@ -164,6 +164,24 @@ export async function publish(ctx, token, body, req, { unmetered = false } = {})
   return withVia(res, { via, usage: { plan: held.plan, paid: res.ok ? price : false } });
 }
 
+/**
+ * An app's /mcp with a Fangorn token (fgn_g_…): the app can't use that token (/api/grant shows it no repos), so its
+ * `publish` tool goes the way /api/publish does, pinned to `app`, and the answer comes back as the tool's result. Any
+ * other message → null, for the app to answer itself.
+ */
+export async function mcpPublish(ctx, token, msg, req, app) {
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.method !== 'tools/call' || msg.params?.name !== 'publish') return null;
+  const ok = (result) => ({ jsonrpc: '2.0', id: msg.id ?? null, result });
+  const refused = (text) => ok({ isError: true, content: [{ type: 'text', text }] });
+  try {
+    const args = msg.params.arguments && typeof msg.params.arguments === 'object' ? msg.params.arguments : {};
+    const res = await publish(ctx, token, { ...args, app }, req);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return refused(body.error ?? `publish failed (${res.status})`);
+    return ok({ content: [{ type: 'text', text: JSON.stringify(body) }] });
+  } catch (e) { return refused(e?.message ?? String(e)); }
+}
+
 /** The response with `extra` merged into its JSON body, every header kept (x402's receipts among them). */
 async function withVia(res, extra) {
   const text = await res.text();

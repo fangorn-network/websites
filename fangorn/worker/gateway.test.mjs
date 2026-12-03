@@ -2,7 +2,7 @@
 // /api/publish (worker/gateway.js): a Fangorn token publishes through whichever app takes the repo, or into `me` through
 // the caller's personal app, made on first use; metered against the plan; past it, paid per publish over x402.
 import assert from 'node:assert';
-import { publish, shapeOf, personalName, ensurePersonal } from './gateway.js';
+import { publish, mcpPublish, shapeOf, personalName, ensurePersonal } from './gateway.js';
 import { grants } from './grants.js';
 import { meter, PLANS } from './meter.js';
 import { priced } from './x402.js';
@@ -142,4 +142,24 @@ assert.equal(fac.settled.length, 1);
 
 // the free tier (no x402): past the allowance, a plain 402, and nothing to pay
 await assert.rejects(publish({ ...ctx, x402: null }, token, { repo: 'me', record: rec('r') }, post({})), (e) => e.status === 402 && /next month/.test(e.message));
+// an app's /mcp with a Fangorn token: `publish` goes through the gateway, pinned to that app; anything else is the app's
+{
+  const fresh = { ...ctx, meter: () => meter(storage()) };
+  const msg = (name, args, id = 7) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+  assert.equal(await mcpPublish(fresh, token, msg('search', { query: 'x' }), post({}), personal), null);
+  assert.equal(await mcpPublish(fresh, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, post({}), personal), null);
+  assert.equal(await mcpPublish(fresh, token, null, post({}), personal), null);
+  const out = await mcpPublish(fresh, token, msg('publish', { repo: 'me', record: rec('m1'), app: 'logs' }), post({}), personal);
+  assert.equal(out.id, 7);
+  assert.equal(out.result.isError, undefined, JSON.stringify(out));
+  assert.equal(JSON.parse(out.result.content[0].text).via.app, personal); // the path's app, not the caller's `app`
+  assert.equal(fp.published.at(-1).app, personal);
+  assert.match(fp.published.at(-1).auth, /^Bearer fgn_d_/);
+  // refusals come back as the tool's error, not a thrown one
+  const bad = await mcpPublish(fresh, token, msg('publish', { record: rec('m2') }), post({}), personal);
+  assert.equal(bad.result.isError, true);
+  assert.match(bad.result.content[0].text, /name the repo/);
+  const app = await mcpPublish(fresh, appToken, msg('publish', { repo: 'me', record: rec('m3') }), post({}), personal);
+  assert.match(app.result.content[0].text, /app's grant/);
+}
 console.log('gateway ok');
