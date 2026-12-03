@@ -5,6 +5,7 @@
 export function fakePool({ apps = {}, publish } = {}) {
   const published = [], runs = [];
   const matches = (pattern, publisher, repo) => {
+    if (pattern.length > 2 && pattern.startsWith('/') && pattern.endsWith('/')) return new RegExp(pattern.slice(1, -1)).test(`${publisher.toLowerCase()}/${repo}`); // as the SDK's stitchFilter
     const [p, r] = pattern.includes('/') ? pattern.split('/') : [null, pattern];
     return (!p || p.toLowerCase() === publisher.toLowerCase()) && (r.endsWith('*') ? repo.startsWith(r.slice(0, -1)) : r === repo);
   };

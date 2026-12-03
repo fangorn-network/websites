@@ -29,12 +29,13 @@ const FOLLOW = {
 export const APP_TOOLS = [
   {
     name: 'create_app',
-    description: "Make an app on Fangorn for the person: semantic search, an MCP server and a link to share, over the repos it follows (theirs, or anyone's), listed in Fangorn's registry so agents can find it. Needs a token that can do everything (scope apps). Outside the free tier an app costs what it uses, from the person's balance: tell them first. The answer has its name (use that in update_app and remove_app), URL and MCP URL.",
+    description: "Make an app (a view) on Fangorn for the person: semantic search, an MCP server and a link to share, over the repos it follows (theirs, or anyone's), listed in Fangorn's registry so agents can find it, or private to the person. Needs a token that can do everything (scope apps). Outside the free tier an app costs what it uses, from the person's balance: tell them first. The answer has its name (use that in update_app and remove_app), URL and MCP URL.",
     inputSchema: { type: 'object', required: ['name', 'follow'], properties: {
       name: { type: 'string', description: 'A short title, e.g. "Kelp surveys". Its URL name is made from it' },
       follow: FOLLOW,
       description: { type: 'string', description: 'What it is, for agents that connect to it and for its registry listing (up to 500 characters)' },
       price: { type: 'number', description: 'Optional: dollars (USDC) a search or MCP call, paid to the person. Omit for a free, public app' },
+      private: { type: 'boolean', description: "Optional: true makes it private. What's published through it is sealed, only the person reads it (with their Fangorn token as the bearer on its MCP), and it isn't listed in the registry. Fixed once made; no price" },
     } },
   },
   {
@@ -71,7 +72,7 @@ const about = (d) => {
 };
 
 /** What an app looks like to an agent. */
-const shown = (a) => ({ name: a.name, url: a.url ?? null, mcp: a.mcp ?? null, follow: a.config?.follow, paused: Boolean(a.config?.paused ?? a.paused), ...(a.cardError && { cardError: a.cardError }) });
+const shown = (a) => ({ name: a.name, url: a.url ?? null, mcp: a.mcp ?? null, follow: a.config?.follow, private: Boolean(a.config?.private), paused: Boolean(a.config?.paused ?? a.paused), ...(a.cardError && { cardError: a.cardError }) });
 
 /**
  * One app tool, for `owner`, over `apps` (worker/apps.js's apps(): create, update, remove). → what the agent gets.
@@ -83,9 +84,11 @@ export async function runAppTool(apps, owner, tool, args = {}) {
     const name = slug(title);
     if (!name) throw fail(400, 'name: a short title, with some letters or digits');
     const description = about(args.description);
+    if (args.private != null && typeof args.private !== 'boolean') throw fail(400, 'private: true or false');
     const made = await apps.create(owner, {
       name, title, network: NETWORK, follow: followOf(args.follow),
       ...(description && { instructions: description }), ...(args.price != null && { prices: pricesOf(args.price) }),
+      ...(args.private && { private: true }),
     });
     return shown(made);
   }

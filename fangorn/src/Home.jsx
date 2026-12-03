@@ -8,18 +8,13 @@ import { DEFAULT_NET } from './fangorn';
 import { truncate, explorer, formatBytes } from './format';
 import { useApi } from './Apps';
 import { MyData } from './MyData';
-import { Agents } from './Agents';
-import { Made } from './Made';
+import { Tokens, useNewToken, SITE_MCP } from './Agents';
+import { Views } from './Views';
 
-// #/account: your stuff. A search over everything you've added, the things themselves, the agents you've connected, and
-// what they've made for you. Apps, repos, plans and keys aren't on the page: an agent handles those when asked
-// (worker/mcp.js), and the technical bits sit in Settings.
-// Your personal app, which holds it all (privately, in your `me` repo), is made at sign-in: worker/index.js POST /api/me/app.
-
-function friendlyError(err) {
-  const msg = err?.shortMessage || err?.message || String(err);
-  return /rejected|denied|closed/i.test(msg) ? 'Cancelled.' : msg;
-}
+// #/account: an interface to the protocol, not the product. Most people make a token here and come back rarely, so the
+// MCP endpoint and New token sit on top. Below, three tabs: Data (what you've added, searchable), Views (what you own
+// over it: your private view, made at sign-in by POST /api/me/app, and any others), Tokens (one per agent).
+// Wallet, usage and the CLI are in Settings.
 
 function Field({ label, children }) {
   return (
@@ -61,12 +56,6 @@ fangorn init`;
 
 function Settings({ open, onClose, wallet, me }) {
   const { exportKey } = useAuth();
-  const api = useApi();
-  const [note, setNote] = useState(null);
-  async function revoke() {
-    if (!confirm('Disconnect every agent? Each one needs connecting again.')) return;
-    try { await api('DELETE', '/api/tokens'); setNote('Done. Reload to see it.'); } catch (e) { setNote(friendlyError(e)); }
-  }
   return (
     <Modal open={open} onClose={onClose} title="Settings" side>
       {me && (
@@ -76,11 +65,6 @@ function Settings({ open, onClose, wallet, me }) {
           <span className={styles.controlNote}>Free. Past that, uploads start again next month.</span>
         </Field>
       )}
-      <Field label="Agents">
-        <button className={styles.ghostBtnSm} type="button" onClick={revoke}>Disconnect all</button>
-        <span className={styles.controlNote}>If a token leaked and you don’t know which.</span>
-        {note && <span className={styles.controlNote} role="status">{note}</span>}
-      </Field>
       <Field label="Wallet">
         <div className={styles.inlineValue}>
           <span className={styles.fieldValueMono}>{truncate(wallet, 8, 6)}</span>
@@ -111,6 +95,10 @@ function Account() {
   const wallet = user?.wallet?.address;
   const { me, ready, error, refresh } = useMe();
   const [settings, setSettings] = useState(false);
+  const [tab, setTab] = useState('data');
+  const [made, setMade] = useState(0); // tokens made from the top bar: the Tokens tab reloads its list
+  const newToken = useNewToken(() => setMade((n) => n + 1));
+  const TABS = [['data', 'Data'], ['views', 'Views'], ['tokens', 'Tokens']];
 
   return (
     <main className={`${styles.main} ${styles.account}`}>
@@ -122,16 +110,30 @@ function Account() {
         )}
         <button className={styles.ghostBtnSm} type="button" onClick={() => setSettings(true)}>Settings</button>
       </div>
+      <div className={styles.connectStrip}>
+        <div className={styles.inlineValue}>
+          <span className={styles.fieldLabel}>MCP</span>
+          <span className={styles.fieldValueMono}>{SITE_MCP}</span>
+          <CopyButton text={SITE_MCP} className={styles.ghostBtnSm} />
+        </div>
+        <button className={styles.primaryBtn} type="button" onClick={newToken.open}>New token</button>
+      </div>
+      <nav className={styles.tabs} role="tablist" aria-label="Account">
+        {TABS.map(([k, label]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} className={`${styles.tab} ${tab === k ? styles.tabOn : ''}`} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </nav>
       {error && (
         <div className={styles.accountNotice} role="alert">
           <p>Couldn’t set up your space. {error}</p>
           <button className={styles.ghostBtnSm} type="button" onClick={refresh}>Try again</button>
         </div>
       )}
-      {!error && !ready && <p className={styles.pending} role="status">Setting up your space…</p>}
-      {ready && <MyData />}
-      <Agents />
-      <Made />
+      {tab === 'data' && !error && !ready && <p className={styles.pending} role="status">Setting up your space…</p>}
+      {tab === 'data' && ready && <MyData />}
+      {tab === 'views' && <Views key={ready} />}
+      {tab === 'tokens' && <Tokens tick={made} onNew={newToken.open} />}
+      {newToken.dialog}
       <Settings open={settings} onClose={() => setSettings(false)} wallet={wallet} me={me} />
     </main>
   );

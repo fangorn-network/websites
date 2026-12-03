@@ -53,6 +53,31 @@ await a.remove(YOU, 'rules-sepolia');
   assert.deepEqual([c.follow, c.publishPerDay], [[`${YOU}/*`], undefined]);
 }
 await a.remove(YOU, 'mine-sepolia');
+// ...and goes to the pool as every repo of theirs but `me` (private data, read only through the personal app)
+{
+  await a.create(YOU, { name: 'all', network: 'baseSepolia', follow: [`${YOU}/*`] });
+  const [rule] = fp.apps['all-sepolia'].config.follow, re = new RegExp(rule.slice(1, -1));
+  assert.deepEqual([re.test(`${YOU}/recipes`), re.test(`${YOU}/me`), re.test(`${YOU}/meals`), re.test(`${a_}/recipes`)], [true, false, true, false]);
+  assert.deepEqual((await a.get(YOU, 'all-sepolia')).config.follow, [`${YOU}/*`]);
+  assert.deepEqual((await a.update(YOU, 'all-sepolia', { title: 'All' })).config.follow, [`${YOU}/*`], 'an update reads it back as written');
+  await a.remove(YOU, 'all-sepolia');
+}
+for (const follow of [`${YOU}/me`, 'me', `${A}/me`]) {
+  await assert.rejects(a.create(YOU, { name: 'peek', network: 'baseSepolia', follow: [follow] }), (e) => e.status === 400 && /private data/.test(e.message), follow);
+}
+// private: sealed by the pool, no card, no prices, fixed once made
+{
+  const cards = [];
+  const pa = apps({ ...ctx, bindCard: async (s) => { cards.push(s.name); return { repo: 'r' }; } });
+  const p = await pa.create(YOU, { name: 'diary', network: 'baseSepolia', follow: [`${YOU}/diary`], private: true });
+  assert.deepEqual([p.private, fp.apps['diary-sepolia'].config.private, p.card, cards], [true, true, undefined, []]);
+  await assert.rejects(pa.update(YOU, 'diary-sepolia', { private: false }), (e) => e.status === 400 && /stays/.test(e.message));
+  assert.equal((await pa.update(YOU, 'diary-sepolia', { title: 'Diary' })).config.private, true, 'other changes keep it private');
+  await pa.remove(YOU, 'diary-sepolia');
+  for (const [input, why] of [[{ prices: { 'GET /search': '$1' } }, /charge/], [{ publishView: 'v' }, /view/], [{ private: 'yes' }, /true or false/]]) {
+    await assert.rejects(pa.create(YOU, { name: 'diary', network: 'baseSepolia', follow: [`${YOU}/diary`], private: true, ...input }), (e) => e.status === 400 && why.test(e.message), JSON.stringify(input));
+  }
+}
 
 // publishing within the plan, and prices: x402 to the owner's split on Base
 const sold = await a.create(ME, { name: 'sold', network: 'baseSepolia', follow: `${A}/kelp`, publishPerDay: 50, prices: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });

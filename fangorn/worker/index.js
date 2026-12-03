@@ -396,7 +396,12 @@ async function api(req, env, ctx, path) {
     catch (e) { if (e.status === 402) return json(e.body, 402); throw e; }
   }
   if (path === '/api/grant' && req.method === 'GET') {
-    const { status, body: out } = grantView(await store.of(bearer(req)), new URL(req.url).searchParams.get('aud'));
+    const g = await store.of(bearer(req)), aud = new URL(req.url).searchParams.get('aud');
+    // A token is for every app its holder owns in the pool (private apps ask with aud=pool:<name>), not only the personal one.
+    const inPool = aud?.match(/^pool:([a-z0-9-]+)$/)?.[1];
+    const owned = Boolean(inPool && g?.address && Array.isArray(g.aud) && !g.aud.includes(aud) && g.kind === 'global'
+      && await poolFrom(env).get(inPool, g.address).catch(() => null));
+    const { status, body: out } = grantView(g, aud, { owned });
     return json(out, status);
   }
   // { message } → { signature }, or { messages: [...] } → { signatures: [...] } (up to MAX_BATCH, all or none).

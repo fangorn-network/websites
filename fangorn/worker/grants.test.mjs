@@ -189,6 +189,8 @@ console.log('ok: grants');
   assert.deepEqual(grantView(bound, 'pool:u-abc'), { status: 200, body: { address: A, kind: 'global', scopes: ['me'], aud: ['site', 'pool:u-abc'], app: null, repos: [], perDay: 0 } });
   assert.equal(grantView(bound, 'pool:shop').status, 401, 'another app');
   assert.equal(grantView(bound, null).status, 401, 'an app that does not say who it is');
+  // an app its holder owns (the site asked the pool): good there too, and the audience says so (westmarch checks it again)
+  assert.deepEqual(grantView(bound, 'pool:diary-sepolia', { owned: true }).body.aud, ['site', 'pool:u-abc', 'pool:diary-sepolia']);
   assert.equal(grantView(bound, '').status, 401);
   const old = { kind: 'global', address: A };
   assert.equal(grantView(old, null).status, 200, 'a token from before audiences answers as before');

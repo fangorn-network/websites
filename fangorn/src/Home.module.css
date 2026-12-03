@@ -1436,3 +1436,10 @@ textarea.input { resize: vertical; font: inherit; }
 /* Agents (Agents.jsx) */
 .tokenList { list-style: none; margin: 0; padding: 0; }
 .tokenList .appRow .controlNote { flex: 1; }
+
+/* The account page's top bar: the MCP endpoint and New token, for the visit most people make. */
+.connectStrip { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 10px; }
+.connectStrip .fieldLabel { margin: 0; }
+.connectStrip .fieldValueMono { word-break: break-all; }
+.tabs button.tab { background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
+.tabs button.tabOn { border-bottom-color: var(--hi); }

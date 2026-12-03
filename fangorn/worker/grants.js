@@ -91,11 +91,14 @@ export const forAudience = (g, aud) => !Array.isArray(g?.aud) || g.aud.includes(
  * app asks with ?aud=<itself> (westmarch src/indexer/private.js): a token with an audience answers only for one in it, and
  * only when asked with one, so an app that doesn't say who it is gets nothing from it. An app's grant answers as before.
  */
-export function grantView(g, aud) {
+export function grantView(g, aud, { owned = false } = {}) {
   if (!g) return { status: 401, body: { error: 'no such grant: connect again' } };
   if (kindOf(g) === 'global') {
-    if (Array.isArray(g.aud) && !(aud && forAudience(g, aud))) return { status: 401, body: { error: 'this token is not for this app' } };
-    return { status: 200, body: { address: g.address, kind: 'global', scopes: scopesOf(g), ...(g.aud && { aud: g.aud }), app: null, repos: [], perDay: 0 } };
+    // owned: `aud` is an app in the pool that the token's holder owns (worker/index.js asks the pool), so their token is for it too.
+    const ok = !Array.isArray(g.aud) || (aud && (forAudience(g, aud) || owned));
+    if (!ok) return { status: 401, body: { error: 'this token is not for this app' } };
+    const audience = g.aud && (owned && !g.aud.includes(aud) ? [...g.aud, aud] : g.aud);
+    return { status: 200, body: { address: g.address, kind: 'global', scopes: scopesOf(g), ...(audience && { aud: audience }), app: null, repos: [], perDay: 0 } };
   }
   return { status: 200, body: { address: g.address, app: g.app, repos: g.repos, perDay: g.perDay ?? PER_DAY } };
 }

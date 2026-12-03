@@ -15,6 +15,7 @@
 // ponytail: the registry re-reads a card when its repo's head moves, so a later title or instructions change shows
 // in the served card at once but in the registry only after the next commit to that repo.
 
+import { fromPoolFollow } from './apps.js';
 import { CARD_RECORD, FANGORN_REPO_EXTENSION } from '@fangorn-network/sdk';
 import { followKind } from '../src/deploy.js';
 
@@ -43,7 +44,7 @@ function followText(rule) {
  */
 export function cardFor(s, { site, network }) {
   if (s?.config?.network !== 'baseSepolia' || !s.owner || s.name.startsWith('u-')) return null;
-  const url = `${site}/apps/${s.name}`, follow = s.config.follow ?? [];
+  const url = `${site}/apps/${s.name}`, follow = fromPoolFollow(s.config.follow ?? []);
   const title = s.config.name || s.name;
   const about = follow.map(followText).join(', ');
   const tags = [...new Set(follow.map((f) => { const k = followKind(f); return k.repo ?? k.prefix; }).filter(Boolean))];
