@@ -22,6 +22,16 @@
 //                     Scopes: me (read and publish their `me` repo, through their private personal app), publish (into
 //                     any of their repos, through the apps that follow them), apps (make, change and remove apps, and
 //                     pay for them). A token from before scopes has none recorded: it's a full agent.
+//                     Named tokens: several per person, one per agent, each made with a name and revoked on its own
+//                       user:<user>:tokens → [{ id, name, preset, hash, created }]  (at most MAX_NAMED)
+//                     Audience (docs/SECURITY_AUDIT.md H1 in westmarch): `aud`, where the token is good. The presets' tokens
+//                     are for `site` (fangorn.network's own endpoints) and `pool:<their personal app>`. The site's routes take
+//                     a token only for `site`; /api/grant?aud=… answers only for a token whose aud has it. A token made before
+//                     audiences has none recorded: good anywhere, until it's replaced.
+//   session  fgn_s_…  held by fangorn.network itself, never shown: it reads a person's private personal app for their
+//                     signed-in account page (worker/mine.js). Scope me, audience that app alone (so the site's own routes
+//                     refuse it), gone after SESSION_TTL; not listed, so not revoked on its own. It answers /api/grant as a
+//                     global token, which is all westmarch's private gate asks.
 //   derived  fgn_d_…  minted by /api/publish for one forward: one app, the repos in that call, that many signatures,
 //                     and gone after `exp` (KV drops it too). It looks like a per-app grant to the app it's sent to, so
 //                     westmarch needs no change to take publishes through fangorn.network.
@@ -31,7 +41,8 @@ import { UPDATE_TYPES, dataDomain } from '@fangorn-network/sdk/lib/contracts/dat
 export const PER_DAY = 100; // signatures per grant per UTC day, unless the app asks for another cap
 export const MAX_PER_DAY = 10_000;
 export const MAX_BATCH = 50; // updates one /api/sign call may sign
-export const DERIVED_TTL = 300; // seconds a derived grant lives (KV's expirationTtl is at least 60)
+export const DERIVED_TTL = 300;
+export const SESSION_TTL = 300; // seconds a session token lives // seconds a derived grant lives (KV's expirationTtl is at least 60)
 // A repo name, or a prefix ending in * (at least one character before it: no grant covers every repo).
 const REPO = /^[a-z0-9][a-z0-9._-]{0,62}\*?$/i;
 
@@ -67,8 +78,46 @@ export function perDayOf(n) {
 const kindOf = (g) => g?.kind ?? 'app';
 
 export const SCOPES = ['me', 'publish', 'apps'];
+/** fangorn.network's own endpoints, as an audience. */
+export const SITE_AUD = 'site';
+/** Named tokens a person may hold at once. */
+export const MAX_NAMED = 20;
+const NAME_MAX = 60;
+/** Is this grant good for `aud`? One with no audience recorded (made before audiences, or not a global token) is. */
+export const forAudience = (g, aud) => !Array.isArray(g?.aud) || g.aud.includes(aud);
+/**
+ * GET /api/grant's answer for grant `g` (or null), asked with audience `aud` (or null) → { status, body }.
+ * A Fangorn token says whose it is and its scopes, and covers no repo: an app handed one can't publish with it. A private
+ * app asks with ?aud=<itself> (westmarch src/indexer/private.js): a token with an audience answers only for one in it, and
+ * only when asked with one, so an app that doesn't say who it is gets nothing from it. An app's grant answers as before.
+ */
+export function grantView(g, aud, { owned = false } = {}) {
+  if (!g) return { status: 401, body: { error: 'no such grant: connect again' } };
+  if (kindOf(g) === 'global') {
+    // owned: `aud` is an app in the pool that the token's holder owns (worker/index.js asks the pool), so their token is for it too.
+    const ok = !Array.isArray(g.aud) || (aud && (forAudience(g, aud) || owned));
+    if (!ok) return { status: 401, body: { error: 'this token is not for this app' } };
+    const audience = g.aud && (owned && !g.aud.includes(aud) ? [...g.aud, aud] : g.aud);
+    return { status: 200, body: { address: g.address, kind: 'global', scopes: scopesOf(g), ...(audience && { aud: audience }), app: null, repos: [], perDay: 0 } };
+  }
+  return { status: 200, body: { address: g.address, app: g.app, repos: g.repos, perDay: g.perDay ?? PER_DAY } };
+}
+
+/** A token's name as given, trimmed, or throws: 1 to NAME_MAX printable characters. */
+export function tokenName(name) {
+  const n = typeof name === 'string' ? name.trim() : '';
+  const control = [...n].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
+  if (!n || n.length > NAME_MAX || control) throw Object.assign(new Error(`name: 1 to ${NAME_MAX} characters, no control characters`), { status: 400 });
+  return n;
+}
+const audOf = (aud) => {
+  if (aud === undefined) return undefined;
+  if (!Array.isArray(aud) || !aud.length || !aud.every((a) => typeof a === 'string' && a)) throw new Error('aud: a non-empty list of audiences');
+  return [...new Set(aud)];
+};
 /** The presets a person picks from: name → scopes. */
 export const PRESETS = { agent: SCOPES, data: ['me'] };
+const namedIndex = (user) => `user:${user}:tokens`;
 const indexOf = (user, preset) => (preset === 'agent' ? `user:${user}:global` : `user:${user}:global:${preset}`);
 /** A global grant's scopes (all, for one made before scopes, or a signed-in session); none for any other kind. */
 export const scopesOf = (g) => (kindOf(g) === 'global' ? g.scopes ?? SCOPES : []);
@@ -77,24 +126,75 @@ export const allows = (g, scope) => scopesOf(g).includes(scope);
 
 export function grants(kv) {
   return {
-    /** A person's Fangorn token (global) with a preset's scopes; their previous one of that preset stops working. */
-    async issueGlobal({ address, wallet, user }, preset = 'agent') {
+    /**
+     * A person's Fangorn token (global) with a preset's scopes, good for `aud` (a list; none: anywhere, as before audiences).
+     * With `name`, one more named token (MAX_NAMED at most), revoked on its own with revokeNamed. Without, the preset's one
+     * token: the previous one of that preset stops working.
+     */
+    async issueGlobal({ address, wallet, user }, preset = 'agent', { aud, name } = {}) {
       const scopes = PRESETS[preset];
       if (!scopes) throw Object.assign(new Error(`preset: one of ${Object.keys(PRESETS).join(', ')}`), { status: 400 });
+      const audience = audOf(aud), label = name === undefined ? undefined : tokenName(name);
       const token = 'fgn_g_' + hex(crypto.getRandomValues(new Uint8Array(24)));
-      const hash = await sha256(token), index = indexOf(user, preset);
-      const old = await kv.get(index);
+      const hash = await sha256(token), created = new Date().toISOString();
+      const grant = { kind: 'global', address, wallet, user, preset, scopes, ...(audience && { aud: audience }), created };
+      if (label !== undefined) {
+        // ponytail: read-modify-write of the list (KV), so two made in the same instant can drop one from it. That one then
+        // doesn't work (`of` checks the list), rather than living on unlisted and unrevokable. A DO if it ever matters.
+        const list = await this.named(user);
+        if (list.length >= MAX_NAMED) throw Object.assign(new Error(`${MAX_NAMED} tokens at most: revoke one first`), { status: 409 });
+        const id = hex(crypto.getRandomValues(new Uint8Array(8)));
+        await kv.put(`grant:${hash}`, JSON.stringify({ ...grant, id, name: label }));
+        await kv.put(namedIndex(user), JSON.stringify([...list, { id, name: label, preset, hash, created }]));
+        return token;
+      }
+      const index = indexOf(user, preset), old = await kv.get(index);
       if (old) await kv.delete(`grant:${old}`);
-      await kv.put(`grant:${hash}`, JSON.stringify({ kind: 'global', address, wallet, user, preset, scopes, created: new Date().toISOString() }));
+      await kv.put(`grant:${hash}`, JSON.stringify(grant));
       await kv.put(index, hash);
       return token;
     },
-    /** Revokes one preset's token, or (no preset) every one. */
+    /** Their named tokens, as stored: [{ id, name, preset, hash, created }]. */
+    async named(user) {
+      const raw = await kv.get(namedIndex(user));
+      try { return raw ? JSON.parse(raw) : []; } catch { return []; }
+    },
+    /** What the account page lists: named tokens and any preset token, never a hash. → [{ id, name, preset, created, legacy? }] */
+    async listGlobal(user) {
+      const named = (await this.named(user)).map(({ id, name, preset, created }) => ({ id, name, preset, created }));
+      const presets = [];
+      for (const p of Object.keys(PRESETS)) {
+        const hash = await kv.get(indexOf(user, p)), g = hash && JSON.parse((await kv.get(`grant:${hash}`)) ?? 'null');
+        if (g) presets.push({ id: `preset:${p}`, name: p === 'agent' ? 'Older token (everything)' : 'Older token (your data)', preset: p, created: g.created ?? null, legacy: true });
+      }
+      return [...named, ...presets];
+    },
+    /** Revokes one token by its listed id (a named token's, or `preset:<preset>`). */
+    async revokeNamed(user, id) {
+      if (typeof id === 'string' && id.startsWith('preset:')) return this.revokeGlobal(user, id.slice('preset:'.length));
+      const list = await this.named(user), hit = list.find((t) => t.id === id);
+      if (!hit) throw Object.assign(new Error('no such token'), { status: 404 });
+      await kv.delete(`grant:${hit.hash}`);
+      await kv.put(namedIndex(user), JSON.stringify(list.filter((t) => t.id !== id)));
+    },
+    /** Revokes one preset's token, or (no preset) every token of theirs: each preset's and every named one. */
     async revokeGlobal(user, preset) {
       for (const p of preset ? [preset] : Object.keys(PRESETS)) {
         if (!PRESETS[p]) throw Object.assign(new Error(`preset: one of ${Object.keys(PRESETS).join(', ')}`), { status: 400 });
         await this.revoke(user, indexOf(user, p).slice(`user:${user}:`.length));
       }
+      if (!preset) {
+        for (const t of await this.named(user)) await kv.delete(`grant:${t.hash}`);
+        await kv.delete(namedIndex(user));
+      }
+    },
+    /** A session token for `aud` (one audience: a personal app), scope me, gone after `ttl` seconds. */
+    async issueSession({ address, wallet, user }, aud, ttl = SESSION_TTL) {
+      if (typeof aud !== 'string' || !aud.startsWith('pool:') || aud === 'pool:') throw new Error('aud: one pooled app (pool:<name>)');
+      const token = 'fgn_s_' + hex(crypto.getRandomValues(new Uint8Array(24)));
+      await kv.put(`grant:${await sha256(token)}`, JSON.stringify({ kind: 'global', session: true, address, wallet, user, scopes: ['me'], aud: [aud], exp: Date.now() + ttl * 1000 }),
+        { expirationTtl: Math.max(60, ttl) });
+      return token;
     },
     /** A derived grant for one forward from a global grant: `app` (an origin or pool path), `repos`, `n` signatures. */
     async derive(parent, app, repos, n, ttl = DERIVED_TTL) {
@@ -122,11 +222,19 @@ export function grants(kv) {
       if (hash) await kv.delete(`grant:${hash}`);
       await kv.delete(index);
     },
+    /** The grant a bearer token names if it's good for `aud` (forAudience), or null. */
+    async ofFor(token, aud) {
+      const g = await this.of(token);
+      return g && forAudience(g, aud) ? g : null;
+    },
     /** The grant a bearer token names, or null. */
     async of(token) {
       if (!token) return null;
-      const raw = await kv.get(`grant:${await sha256(token)}`), g = raw && JSON.parse(raw);
+      const hash = await sha256(token), raw = await kv.get(`grant:${hash}`), g = raw && JSON.parse(raw);
       if (g?.exp && g.exp < Date.now()) return null;
+      // A named token is good only while its owner's list has it: revoking it there is enough, and one that fell out of
+      // the list fails closed.
+      if (g?.kind === 'global' && g.id && !(await this.named(g.user)).some((t) => t.id === g.id && t.hash === hash)) return null;
       return g || null;
     },
     /** Count `n` signatures today. ponytail: KV is eventually consistent, so the cap is approximate; a DO if it must be exact */

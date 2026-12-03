@@ -9,7 +9,7 @@ globalThis.Buffer ??= Buffer;
 import { PrivyProvider } from '@privy-io/react-auth';
 import './index.css';
 import App from './App.jsx';
-import { PrivyAuthBridge, DisabledAuthProvider } from './auth.jsx';
+import { PrivyAuthBridge, DisabledAuthProvider, SandboxAuthProvider } from './auth.jsx';
 import { CHAIN } from './fangorn.js';
 
 // A tab opened before a deploy asks for chunk hashes the deploy removed, and the SPA
@@ -25,6 +25,8 @@ window.addEventListener('vite:preloadError', (event) => {
 });
 
 const privyAppId = import.meta.env.VITE_PRIVY_APP_ID;
+// `npm run local:sandbox` only (a dev server): sign in as a sandbox key instead of through Privy.
+const sandboxUsers = import.meta.env.DEV && import.meta.env.VITE_SANDBOX_USERS ? JSON.parse(import.meta.env.VITE_SANDBOX_USERS) : null;
 
 if (!privyAppId) {
   console.warn(
@@ -36,7 +38,11 @@ if (!privyAppId) {
 // Privy throws if instantiated without an app ID, so only wrap the tree when it
 // is configured. The marketing site still renders fully without it — login just
 // stays disabled.
-const tree = privyAppId ? (
+const tree = sandboxUsers ? (
+  <SandboxAuthProvider users={sandboxUsers}>
+    <App />
+  </SandboxAuthProvider>
+) : privyAppId ? (
   <PrivyProvider
     appId={privyAppId}
     config={{

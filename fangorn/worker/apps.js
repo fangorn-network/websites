@@ -26,7 +26,12 @@
 //   - Every other app is billed by use against its owner's balance (worker/billing.js). Removing one takes its last bill
 //     first (ctx.billNow).
 //   - A new app gets an agent card in Fangorn's registry (worker/cards.js, ctx.bindCard). The app is made either way: a
-//     card that didn't bind comes back as `cardError`, and POST …/card tries again.
+//     card that didn't bind comes back as `cardError`, and POST …/card tries again. A private app gets none: its name and
+//     description aren't for the registry.
+//   - private: true (at creation only): westmarch seals what's published through it and serves only its owner, with
+//     their own Fangorn token (worker/index.js /api/grant takes one for any app they own). No prices, no publishView.
+//   - `me` is everyone's private data, read through their personal app: a named app never follows it. A rule for a
+//     publisher's everything (<publisher>/*) goes to the pool as a pattern that skips it (POOL_ALL), and reads back as is.
 
 import { appOf, deployedName, followKind } from '../src/deploy.js';
 import { PLANS } from './meter.js';
@@ -39,6 +44,12 @@ export const FREE_TIER_APPS = 1; // the same, on the free tier (worker/index.js 
 // no payments are taken: perOwner FREE_TIER_APPS) skips the balance check.
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
+const PERSONAL_REPO = 'me';
+
+// <publisher>/* as the pool gets it: every repo of theirs but `me` (westmarch takes /regex/ patterns: the SDK's stitchFilter).
+const POOL_ALL = /^\/\^(0x[0-9a-f]{40})\\\/\(\?!me\$\)\.\+\$\/$/;
+export const toPoolFollow = (follow) => follow.map((f) => (/^0x[0-9a-f]{40}\/\*$/.test(f) ? `/^${f.slice(0, -2)}\\/(?!${PERSONAL_REPO}$).+$/` : f));
+export const fromPoolFollow = (follow) => follow?.map((f) => f.replace(POOL_ALL, '$1/*'));
 const PRICE = /^\$(\d{1,4})(\.\d{1,6})?$/;
 const PRICED = /^(GET \/(search|view\.json|api\.json)|POST \/mcp(\/([a-z0-9_-]+|\*))?)$/;
 
@@ -81,13 +92,24 @@ export function apps(ctx) {
   };
   const view = (s) => {
     const name = s.name, url = s.hostname ? `https://${s.hostname}` : `${ctx.site ?? 'https://fangorn.network'}/apps/${name}`;
-    return { ...s, deployed: name, url, mcp: `${url}/mcp`, personal: name.startsWith('u-'), config: { ...(s.config ?? {}), paused: s.paused } };
+    const config = { ...(s.config ?? {}), paused: s.paused };
+    if (config.follow) config.follow = fromPoolFollow(config.follow);
+    return { ...s, deployed: name, url, mcp: `${url}/mcp`, personal: name.startsWith('u-'), private: Boolean(config.private), config };
   };
 
   /** A config from the request, checked against the plan; prices become x402 with the owner's split. */
   async function configOf(owner, short, input, { name, network } = {}) {
     if (input.x402 !== undefined) throw fail(400, 'set prices, not x402: Fangorn sets where payments go (your split)');
+    if (input.private != null && typeof input.private !== 'boolean') throw fail(400, 'private: true or false');
     const { config } = appOf({ ...input, name: short, network: network ?? input.network, title: input.title ?? input.name });
+    if (config.follow.some((f) => f === PERSONAL_REPO || f.endsWith(`/${PERSONAL_REPO}`))) {
+      throw fail(400, `follow: "${PERSONAL_REPO}" is private data, read through its owner's personal app: pick other repos`);
+    }
+    if (input.private) {
+      if (input.prices) throw fail(400, "a private app can't charge for reads: only you read it");
+      if (input.publishView) throw fail(400, "a private app doesn't publish a view: it would be decrypted");
+      config.private = true;
+    }
     const plan = await ctx.plan(owner), limits = PLANS[plan];
     const cardRepo = config.network === 'baseSepolia' && !short.startsWith('u-') ? `${owner.toLowerCase()}/${short}` : null;
     if (cardRepo) {
@@ -109,6 +131,7 @@ export function apps(ctx) {
       const { payTo } = await ctx.payToFor(owner);
       config.x402 = { payTo, network: ctx.x402.network, ...(ctx.x402.facilitator && { facilitator: ctx.x402.facilitator }), routes };
     }
+    config.follow = toPoolFollow(config.follow);
     return { config, name: name ?? deployedName(short, config.network) };
   }
 
@@ -119,7 +142,7 @@ export function apps(ctx) {
   };
   // A new app's card. Its failure is reported, not thrown: the app is made, and POST …/card tries again.
   const carded = async (s) => {
-    if (!ctx.bindCard) return view(s);
+    if (!ctx.bindCard || s.config?.private) return view(s);
     try { const card = await ctx.bindCard(s); return { ...view(s), ...(card && { card }) }; }
     catch (e) { return { ...view(s), cardError: e?.message ?? String(e) }; }
   };
@@ -135,7 +158,12 @@ export function apps(ctx) {
   };
 
   return {
-    async list(owner) { return (await pool.list(owner)).filter((a) => a.runtime !== 'dedicated').map(view); },
+    async list(owner) {
+      const listed = (await pool.list(owner)).filter((a) => a.runtime !== 'dedicated');
+      // The pool's list carries no config (westmarch's /_pool/apps): each app's own status does. A person has a few apps.
+      const full = await Promise.all(listed.map(async (a) => (a.config ? a : (await pool.get(a.name, owner)) ?? a)));
+      return full.map(view);
+    },
     async get(owner, name) { return view(await mine(owner, name)); },
 
     async create(owner, input) {
@@ -154,6 +182,7 @@ export function apps(ctx) {
       const had = await pool.get(name, owner);
       if (!had && await pool.get(name)) throw fail(409, `there's already an app called "${name}": pick another name`);
       if (had && had.config.network !== network) throw fail(400, `${name} is on ${had.config.network}`);
+      if (had && Boolean(input.private) !== Boolean(had.config.private)) throw fail(400, `${name} is ${had.config.private ? 'private' : 'public'}: that stays as it was made`);
       const { config } = await configOf(owner, shortOf(name, network), { ...input, network }, { name, network });
       await named(owner, !had);
       const s = await pool.put(name, config, owner);
@@ -162,11 +191,12 @@ export function apps(ctx) {
 
     async update(owner, name, input) {
       const had = await mine(owner, name), was = had.config;
+      if ('private' in input && Boolean(input.private) !== Boolean(was.private)) throw fail(400, `${name} is ${was.private ? 'private' : 'public'}: that stays as it was made. Make a new one instead`);
       let s = had;
       const keys = ['follow', 'title', 'instructions', 'publishPerDay', 'publishView', 'prices'].filter((k) => k in input);
       if (keys.length) {
         const merged = {
-          network: was.network, follow: was.follow, title: was.name, instructions: was.instructions, publishPerDay: was.publishPerDay, publishView: was.publishView,
+          network: was.network, follow: fromPoolFollow(was.follow), title: was.name, private: was.private, instructions: was.instructions, publishPerDay: was.publishPerDay, publishView: was.publishView,
           prices: was.x402 ? Object.fromEntries(Object.entries(was.x402.routes).map(([k, v]) => [k, typeof v === 'object' ? v.price : v])) : undefined,
           ...input,
         };
@@ -193,7 +223,7 @@ export function apps(ctx) {
       if (action === 'card') {
         if (!ctx.bindCard) throw fail(503, 'agent cards are not set up here');
         // An app made before apps followed and relayed their card repo: its config again, which adds both.
-        if (!name.startsWith('u-') && s.config.network === 'baseSepolia') s = await this.update(owner, name, { follow: s.config.follow });
+        if (!name.startsWith('u-') && s.config.network === 'baseSepolia') s = await this.update(owner, name, { follow: fromPoolFollow(s.config.follow) });
         const card = await ctx.bindCard(s);
         if (!card) throw fail(400, `${name} gets no agent card: only named apps on Base Sepolia do`);
         return { card };

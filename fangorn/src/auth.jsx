@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   usePrivy,
   useLogin,
@@ -150,6 +150,34 @@ export function DisabledAuthProvider({ children }) {
     exportKey: null,
     signers: null,
     getAccessToken: async () => null,
+  };
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+/**
+ * `npm run local:sandbox` (scripts/local.mjs): sign in as one of the sandbox's funded keys, no Privy. VITE_SANDBOX_USERS is
+ * JSON { name: address }. The local Worker takes the caller from x-local-address and signs with that name's key
+ * (worker/index.js sandboxOf), so the page needs no access token and no signer. Never set on a deployed build.
+ */
+export function SandboxAuthProvider({ users, children }) {
+  const names = Object.keys(users);
+  const [as, setAs] = useState(() => {
+    const saved = sessionStorage.getItem('sandbox-as');
+    return saved && users[saved] ? saved : null;
+  });
+  const login = useCallback((name = names[0]) => {
+    if (!users[name]) return;
+    sessionStorage.setItem('sandbox-as', name);
+    setAs(name);
+    if (!location.hash.startsWith('#/account')) location.hash = '#/account';
+  }, [users, names]);
+  const logout = useCallback(() => { sessionStorage.removeItem('sandbox-as'); setAs(null); }, []);
+  const address = as ? users[as] : null;
+  const value = {
+    configured: true, ready: true, authenticated: Boolean(as), sandbox: { as, names, switchTo: login },
+    user: address ? { wallet: { address } } : null, wallet: null, walletReady: Boolean(address),
+    login: () => login(), logout, fundWallet: () => Promise.resolve(), exportKey: null, signers: null,
+    getAccessToken: async () => 'sandbox',
   };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

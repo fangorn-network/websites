@@ -1355,3 +1355,91 @@ button.tabOn { border-bottom-color: var(--hi); }
 .sliderValue { font-size: 13px; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
 .pricingEdit { margin: 8px 0 12px; }
 textarea.input { resize: vertical; font: inherit; }
+
+/* Your stuff (MyData.jsx): search first, tiles below, drop anywhere */
+.account { max-width: 960px; }
+.accountBar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-bottom: 8px; }
+.accountBar .input { width: auto; }
+.stuff { margin-bottom: 40px; }
+.hero { display: flex; gap: 8px; align-items: center; }
+.heroInput {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 20px;
+  font: inherit;
+  font-size: 1.15rem;
+  color: var(--text);
+  background: var(--s1);
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  outline: none;
+}
+.heroInput:focus { border-color: var(--hi); }
+.heroInput:disabled { opacity: 0.6; }
+.heroNote { margin: 8px 4px 20px; color: var(--sub); font-size: 0.85rem; }
+.tiles { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tileFace {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--s1);
+}
+.tileFace img { width: 100%; height: 100%; object-fit: cover; }
+.tileFace .skeleton { width: 100%; height: 100%; border-radius: 0; }
+.tile:hover .tileFace, .tile:focus-visible .tileFace { border-color: var(--hi); }
+.tileText { padding: 12px; font-size: 0.8rem; line-height: 1.35; color: var(--sub); display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; align-self: start; }
+.tileKind { color: var(--sub); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.tileName { font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tilePending { cursor: default; opacity: 0.6; }
+.dropHint {
+  width: 100%;
+  padding: 48px 24px;
+  border: 2px dashed var(--line2);
+  border-radius: 14px;
+  background: none;
+  color: var(--sub);
+  font: inherit;
+  cursor: pointer;
+}
+.dropHint:hover { border-color: var(--hi); color: var(--text); }
+.dropCover {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  border: 3px dashed var(--hi);
+  pointer-events: none;
+  font-size: 1.3rem;
+  color: var(--text);
+}
+.preview { display: block; width: 100%; max-height: 360px; min-height: 120px; object-fit: contain; border-radius: 8px; background: var(--s1); margin-bottom: 12px; }
+.noteText { white-space: pre-wrap; line-height: 1.5; margin: 0 0 12px; }
+
+/* Agents (Agents.jsx) */
+.tokenList { list-style: none; margin: 0; padding: 0; }
+.tokenList .appRow .controlNote { flex: 1; }
+
+/* The account page's top bar: the MCP endpoint and New token, for the visit most people make. */
+.connectStrip { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 10px; }
+.connectStrip .fieldLabel { margin: 0; }
+.connectStrip .fieldValueMono { word-break: break-all; }
+.tabs button.tab { background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
+.tabs button.tabOn { border-bottom-color: var(--hi); }

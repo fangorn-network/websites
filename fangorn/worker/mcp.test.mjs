@@ -19,10 +19,12 @@ const ctx = {
   publish: async (token, body, req) => { published.push({ token, body, payment: req.headers.get('payment-signature') }); return next(); },
   me: async (token) => ({ address: '0xme', plan: 'free', paidThrough: null, month: '2026-11', usage: { commits: 3 }, limits: { commits: 1000 }, payments: [], apps: [{ name: 'u-x', mcp: 'https://m', config: { follow: ['0xme/*'], paused: false } }] }),
 };
+const personal = [];
+ctx.personal = async (token, tool, args) => { personal.push({ token, tool, args }); return { content: [{ type: 'text', text: JSON.stringify({ tool }) }] }; };
 const rpc = async (method, params, token) => (await (await mcp(new Request('https://fangorn.network/mcp', { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify({ jsonrpc: '2.0', id: 7, method, params }) }), ctx)).json());
 
 assert.deepEqual((await rpc('tools/list')).result.tools.map((t) => t.name), ['find', 'read', ...TOOLS.map((t) => t.name)]);
-assert.match((await rpc('initialize', {})).result.instructions, /^An index of repos\. To publish/);
+assert.match((await rpc('initialize', {})).result.instructions, /^An index of repos\. With the person's Fangorn token/);
 assert.equal((await rpc('tools/call', { name: 'find', arguments: { query: 'x' } })).result.content[0].text, 'found');
 assert.deepEqual(forwarded, ['tools/list', 'initialize', 'find']);
 
@@ -35,6 +37,39 @@ assert.deepEqual(JSON.parse(r.result.content[0].text), { cids: { a: 'bafy' }, tx
 assert.deepEqual(published[0], { token: 'fgn_g_t', body: { repo: 'notes', record: { id: 'a', type: 'note' } }, payment: null });
 assert.equal(JSON.parse((await rpc('tools/call', { name: 'whoami' }, 'fgn_g_t')).result.content[0].text).apps[0].mcp, 'https://m');
 assert.equal(JSON.parse((await rpc('tools/call', { name: 'usage' }, 'fgn_g_t')).result.content[0].text).usage.commits, 3);
+
+// my_search / my_get: their personal app's own tools, with their token, me pinned for get
+r = await rpc('tools/call', { name: 'my_search', arguments: { query: 'receipt' } });
+assert.match(r.result.content[0].text, /Fangorn token/);
+assert.equal(personal.length, 0);
+r = await rpc('tools/call', { name: 'my_search', arguments: { query: ' receipt from may ', k: 3, type: 'file', extra: 'dropped' } }, 'fgn_g_t');
+assert.deepEqual(personal.at(-1), { token: 'fgn_g_t', tool: 'search', args: { query: 'receipt from may', type: 'file', k: 3 } });
+assert.deepEqual(JSON.parse(r.result.content[0].text), { tool: 'search' });
+r = await rpc('tools/call', { name: 'my_get', arguments: { id: 'k1', publisher: '0xsomeoneelse', repo: 'theirs' } }, 'fgn_g_t');
+assert.deepEqual(personal.at(-1), { token: 'fgn_g_t', tool: 'get', args: { id: 'k1' } }, 'only the id goes through: whose and which repo are fixed');
+for (const [name, a] of [['my_search', {}], ['my_search', { query: '  ' }], ['my_get', {}], ['my_get', { id: 3 }]]) {
+  const n = personal.length;
+  assert.equal((await rpc('tools/call', { name, arguments: a }, 'fgn_g_t')).result.isError, true, name);
+  assert.equal(personal.length, n);
+}
+ctx.personal = async () => { throw Object.assign(new Error('not a Fangorn token for fangorn.network'), { status: 401 }); };
+r = await rpc('tools/call', { name: 'my_get', arguments: { id: 'k1' } }, 'fgn_g_t');
+assert.equal(r.result.isError, true);
+assert.match(r.result.content[0].text, /not a Fangorn token/);
+
+// app tools: to ctx.appTool with the token; refusals come back as errors
+const appCalls = [];
+ctx.appTool = async (token, tool, args) => { appCalls.push({ token, tool, args }); if (tool === 'remove_app') throw Object.assign(new Error("this token can't manage or pay for apps"), { status: 403 }); return { name: 'kelp-sepolia' }; };
+r = await rpc('tools/call', { name: 'create_app', arguments: { name: 'Kelp', follow: ['kelp'] } });
+assert.match(r.result.content[0].text, /Fangorn token/);
+assert.equal(appCalls.length, 0);
+r = await rpc('tools/call', { name: 'create_app', arguments: { name: 'Kelp', follow: ['kelp'] } }, 'fgn_g_t');
+assert.deepEqual(appCalls[0], { token: 'fgn_g_t', tool: 'create_app', args: { name: 'Kelp', follow: ['kelp'] } });
+assert.deepEqual(JSON.parse(r.result.content[0].text), { name: 'kelp-sepolia' });
+r = await rpc('tools/call', { name: 'remove_app', arguments: { app: 'kelp-sepolia' } }, 'fgn_g_t');
+assert.equal(r.result.isError, true);
+assert.match(r.result.content[0].text, /manage or pay for apps/);
+assert.ok(['create_app', 'update_app', 'remove_app'].every((n) => TOOLS.some((t) => t.name === n)));
 
 // past the plan: isError with what to pay; again with `payment`, it's sent as the header
 next = () => new Response(JSON.stringify({ error: 'pay $0.01', price: '$0.01' }), { status: 402, headers: { 'payment-required': btoa(JSON.stringify({ x402Version: 2, accepts: [{ amount: '10000' }] })) } });

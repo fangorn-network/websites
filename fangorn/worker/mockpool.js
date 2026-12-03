@@ -5,6 +5,7 @@
 export function fakePool({ apps = {}, publish } = {}) {
   const published = [], runs = [];
   const matches = (pattern, publisher, repo) => {
+    if (pattern.length > 2 && pattern.startsWith('/') && pattern.endsWith('/')) return new RegExp(pattern.slice(1, -1)).test(`${publisher.toLowerCase()}/${repo}`); // as the SDK's stitchFilter
     const [p, r] = pattern.includes('/') ? pattern.split('/') : [null, pattern];
     return (!p || p.toLowerCase() === publisher.toLowerCase()) && (r.endsWith('*') ? repo.startsWith(r.slice(0, -1)) : r === repo);
   };
@@ -21,6 +22,17 @@ export function fakePool({ apps = {}, publish } = {}) {
         return new Response(a ? `<!doctype html><meta charset="utf-8"><title>${app[1]}</title><body style="font:16px system-ui;padding:40px"><h1>${app[1]}</h1><p>Local mock of a pool app. It follows:</p><ul>${(a.config.follow ?? []).map((f) => `<li>${f}</li>`).join('')}</ul>` : 'no such app', { status: a ? 200 : 404, headers: { 'content-type': 'text/html' } });
       }
       if (app[2] === '/publish') { published.push({ app: app[1], auth: init.headers.authorization, body }); return publish ? publish(app[1], init.headers.authorization, body) : ok({ publisher: '0xpub', repo: body.repo, cids: {}, txHash: '0xtx' }); }
+      // A private app's reads (westmarch src/indexer/reads.js), over what was published into it here.
+      const rows = published.filter((p) => p.app === app[1]).flatMap(({ body: b }) => (b.records ?? (b.record ? [b.record] : [])).map((r) => ({ publisher: (apps[app[1]]?.owner ?? '0xpub'), repo: b.repo, cid: 'bafy', ...r, ...(b.file && { file: b.file }) })));
+      const latest = [...new Map(rows.map((r) => [r.id, r])).values()].map(({ file, ...r }) => r);
+      if (app[2] === '/view.json') return ok({ records: latest });
+      if (app[2] === '/search') { const q = (u.searchParams.get('q') ?? '').toLowerCase(); return ok(latest.filter((r) => JSON.stringify(r).toLowerCase().includes(q)).map((r) => ({ ...r, score: 1 }))); }
+      const file = app[2]?.match(/^\/file\/[^/]+\/[^/]+\/(.+)$/);
+      if (file) {
+        const hit = [...rows].reverse().find((r) => r.id === decodeURIComponent(file[1]));
+        if (!hit?.file) return ok({ error: 'no file' }, 404);
+        return new Response(Uint8Array.from(atob(hit.file.base64), (c) => c.charCodeAt(0)), { headers: { 'content-type': hit.file.mime ?? 'application/octet-stream', 'content-disposition': 'attachment' } });
+      }
       return ok({ app: app[1] });
     }
     if (u.pathname === '/_pool/routes') {
@@ -28,7 +40,8 @@ export function fakePool({ apps = {}, publish } = {}) {
       return ok({ routes: Object.entries(apps).filter(([, a]) => !a.paused && a.config.publishPerDay && (a.config.follow ?? []).some((f) => matches(f, pub, repo)))
         .map(([name, a]) => ({ name, runtime: a.runtime ?? 'pool', url: a.url ?? null, network: a.config.network, publishPerDay: a.config.publishPerDay, owner: a.owner ?? null })) });
     }
-    if (u.pathname === '/_pool/apps') return ok({ apps: Object.keys(apps).filter((n) => !owner || apps[n].owner === owner).map(status) });
+    // As westmarch's: the list has no config; GET /_pool/apps/<name> does.
+    if (u.pathname === '/_pool/apps') return ok({ apps: Object.keys(apps).filter((n) => !owner || apps[n].owner === owner).map((n) => { const { config: _c, ...rest } = status(n); return rest; }) });
     const m = u.pathname.match(/^\/_pool\/apps\/([^/]+)(?:\/(pause|resume|run))?$/);
     if (!m) return ok({ error: 'not found' }, 404);
     const [, name, action] = m, a = apps[name], theirs = !owner || !a || a.owner === owner;

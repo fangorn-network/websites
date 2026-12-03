@@ -247,25 +247,26 @@ export function TopUp({ onDone, rates, label = 'Top up' }) {
   );
 }
 
-/** Your named apps (the personal one left out): { apps, error, refresh, create, addTo }. */
-export function useApps() {
+/** Your named apps (the personal one left out, unless withPersonal): { apps, error, refresh, create, addTo }. */
+export function useApps({ withPersonal = false } = {}) {
   const api = useApi();
   const [apps, setApps] = useState(null);
   const [error, setError] = useState(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    api('GET', '/api/apps').then((o) => { if (!cancelled) { setApps((o.apps ?? []).filter((a) => !a.personal)); setError(null); } },
+    api('GET', '/api/apps').then((o) => { if (!cancelled) { setApps((o.apps ?? []).filter((a) => withPersonal || !a.personal)); setError(null); } },
       (e) => { if (!cancelled) setError(e.message); });
     return () => { cancelled = true; };
-  }, [api, tick]);
+  }, [api, tick, withPersonal]);
   const refresh = () => setTick((n) => n + 1);
   // description: the app's `instructions`, which agents get when they connect and its agent card gives as its
   // description (worker/cards.js).
-  const create = async ({ name, follow, price, description }) => {
+  const create = async ({ name, follow, price, description, private: isPrivate }) => {
     const about = description?.trim();
     const made = await api('POST', '/api/apps', {
       name: slug(name), title: name.trim(), network: NET, follow, ...(about && { instructions: about }), ...(price && { prices: pricesOf(price) }),
+      ...(isPrivate && { private: true }),
     });
     refresh();
     return made;
@@ -321,7 +322,7 @@ function RuleBuilder({ onAdd, taken, disabled }) {
     if (!t) return;
     try {
       const rule = followRule(toRule(t));
-      if (taken.has(rule)) throw new Error('Already in this app.');
+      if (taken.has(rule)) throw new Error('Already in this view.');
       onAdd(rule);
       setText(''); setError(null);
     } catch (err) { setError(err.message.replace(/^follow: /, '')); }
@@ -346,42 +347,33 @@ function RuleBuilder({ onAdd, taken, disabled }) {
 }
 
 /**
- * New app: a name and what it follows. `repos`: your own ([{ repo }]); `extra`: a rule to start with (from a repo's
- * page) and how to show it.
+ * New view: a name, who sees it, and what it shows. Everything else (a description for agents, other people's repos) is
+ * under Advanced. `repos`: your own ([{ repo }], not `me`); `extra`: a rule to start with (from a repo's page) and how to
+ * show it. Most views are made by an agent (create_app), so this stays short.
  */
-export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create, onCreated, onAddData }) {
+export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create, onCreated }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [picked, setPicked] = useState(() => new Set(extra ? [extra.entry] : []));
+  const [isPrivate, setPrivate] = useState(!extra); // someone else's repo is public anyway: a public view by default
+  const everything = followOf(wallet, '*');
+  // What it shows: your everything by default (now and later, never your private data), else the repo it was opened with.
+  const [picked, setPicked] = useState(() => new Set(extra ? [extra.entry] : [everything]));
   const [state, setState] = useState({ busy: false, error: null, topUp: false });
   const [made, setMade] = useState(null);
-  // Rules for other publishers' repos stay folded unless the dialog was opened with one (a repo's "Add to my app").
-  const [othersOpen] = useState(Boolean(extra));
-  const [price, setPrice] = useState(null); // null: public
-  // A repo that doesn't exist yet, followed by name: on by default when they have none. Named after the app until edited.
-  const [fresh, setFresh] = useState({ on: repos.length === 0 && !extra, name: null });
-  const freshName = fresh.name ?? slug(name);
-  const freshTaken = repos.some((r) => r.repo === freshName);
-  const freshOk = !fresh.on || (REPO_NAME.test(freshName) && !freshTaken);
-  const follow = [...new Set([...picked, ...(fresh.on && freshOk ? [followOf(wallet, freshName)] : [])])];
   const rates = useRates();
-
-  const everything = followOf(wallet, '*');
-  const options = [
-    { entry: everything, label: 'Everything you publish', note: 'now and later' },
-    ...repos.map((r) => ({ entry: followOf(wallet, r.repo), label: r.repo })),
-  ];
-  const ruled = [...picked].filter((e) => !options.some((o) => o.entry === e));
+  const follow = [...picked];
   const toggle = (entry) => setPicked((s) => { const n = new Set(s); if (n.has(entry)) n.delete(entry); else n.add(entry); return n; });
-  const ready = slug(name).length >= 2 && follow.length > 0 && freshOk && !state.busy && !priceError(price);
+  const mineShown = [{ entry: everything, label: 'Everything you publish', note: 'now and later' }, ...repos.map((r) => ({ entry: followOf(wallet, r.repo), label: r.repo }))];
+  const ruled = follow.filter((e) => !mineShown.some((o) => o.entry === e));
+  const ready = slug(name).length >= 2 && follow.length > 0 && !state.busy;
 
   async function go(e) {
     e?.preventDefault();
     if (!ready) return;
     setState({ busy: true, error: null, topUp: false });
     try {
-      const app = await create({ name, follow, price, description });
-      setMade({ ...app, freshRepo: fresh.on ? freshName : null });
+      const app = await create({ name, follow, description, private: isPrivate });
+      setMade(app);
       setState({ busy: false, error: null, topUp: false });
       onCreated?.(app);
     } catch (err) {
@@ -391,94 +383,75 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
 
   if (made) {
     return (
-      <Modal open={open} onClose={onClose} title="App ready">
-        <p className={styles.colText}><b>{appTitle(made)}</b> is live. Share its link, or add it to your agent. New records show up within a few minutes.</p>
-        <AppLinks app={made} />
-        <CardNote app={made} onBound={(card) => setMade({ ...made, card, cardError: null })} />
-        {made.freshRepo && onAddData ? (
-          <>
-            <p className={styles.colText}>Next, put something in <b>{made.freshRepo}</b>. The app picks it up from there.</p>
-            <div className={styles.btnRow}>
-              <button className={styles.primaryBtn} type="button" onClick={() => onAddData(made.freshRepo)}>Add data to {made.freshRepo}</button>
-              <button className={styles.ghostBtnSm} type="button" onClick={onClose}>Later</button>
-            </div>
-          </>
-        ) : <div className={styles.btnRow}><button className={styles.primaryBtn} type="button" onClick={onClose}>Done</button></div>}
+      <Modal open={open} onClose={onClose} title="View ready">
+        {made.private ? <>
+          <p className={styles.colText}><b>{appTitle(made)}</b> is ready, and only you can read it. Point an agent at its MCP with one of your tokens. New records show up within a few minutes.</p>
+          <div className={styles.inlineValue}>
+            <span className={styles.fieldValueMono}>MCP {made.mcp.replace(/^https?:\/\//, '')}</span>
+            <CopyButton text={made.mcp} label="Copy" className={styles.ghostBtnSm} />
+          </div>
+        </> : <>
+          <p className={styles.colText}><b>{appTitle(made)}</b> is live. Share its link, or add its MCP to an agent. New records show up within a few minutes.</p>
+          <AppLinks app={made} />
+          <CardNote app={made} onBound={(card) => setMade({ ...made, card, cardError: null })} />
+        </>}
+        <div className={styles.btnRow}><button className={styles.primaryBtn} type="button" onClick={onClose}>Done</button></div>
       </Modal>
     );
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="New app" footer={(
+    <Modal open={open} onClose={onClose} title="New view" footer={(
       <>
         {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
         {state.topUp && <TopUp rates={rates} onDone={() => go()} label="Top up, then it’s made:" />}
-        <button className={styles.primaryBtn} type="button" onClick={go} disabled={!ready}>{state.busy ? 'Creating…' : 'Create app'}</button>
+        <button className={styles.primaryBtn} type="button" onClick={go} disabled={!ready}>{state.busy ? 'Creating…' : 'Create view'}</button>
       </>
     )}>
-      {(
-        <form onSubmit={go}>
-          <p className={styles.colText}>An app is a search and an MCP server over the data you pick, with a link to share.</p>
-          <div className={styles.field}>
-            <label className={styles.fieldLabel} htmlFor="app-name">Name</label>
-            <input id="app-name" className={styles.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="Kelp surveys" disabled={state.busy} />
+      <form onSubmit={go}>
+        <div className={styles.field}>
+          <label className={styles.fieldLabel} htmlFor="app-name">Name</label>
+          <input id="app-name" className={styles.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="Recipes" disabled={state.busy} autoFocus />
+        </div>
+        <div className={styles.field}>
+          <div className={styles.fieldLabel}>Who can see it</div>
+          <div className={styles.agentChoices} role="group" aria-label="Who can see it">
+            <button type="button" className={styles.ghostBtnSm} aria-pressed={isPrivate} disabled={state.busy} onClick={() => setPrivate(true)}>Only you</button>
+            <button type="button" className={styles.ghostBtnSm} aria-pressed={!isPrivate} disabled={state.busy} onClick={() => setPrivate(false)}>Anyone with the link</button>
           </div>
-          <div className={styles.field}>
-            <label className={styles.fieldLabel} htmlFor="app-description">Description <span className={styles.controlNote}>· optional</span></label>
-            <textarea id="app-description" className={styles.input} rows={3} maxLength={DESCRIPTION_MAX} value={description} disabled={state.busy}
-              onChange={(e) => setDescription(e.target.value)} placeholder="Kelp forest surveys from divers off the California coast, one record per dive." />
-            <p className={styles.controlNote}>What’s in it and what it’s for. Agents read this when they find the app in Fangorn’s registry and when they connect to it.</p>
-          </div>
-          <div className={styles.field}>
-            <div className={styles.fieldLabel}>Your data</div>
-            {options.map((o) => (
-              <label key={o.entry} className={styles.checkRow}>
-                <input type="checkbox" checked={picked.has(o.entry)} onChange={() => toggle(o.entry)} disabled={state.busy} />
-                <span>{o.label}{o.note && <span className={styles.controlNote}> · {o.note}</span>}</span>
-              </label>
-            ))}
-            <label className={styles.checkRow}>
-              <input type="checkbox" checked={fresh.on} onChange={() => setFresh((f) => ({ ...f, on: !f.on }))} disabled={state.busy} />
-              <span>A new repo</span>
+          <p className={styles.controlNote}>{isPrivate ? 'Sealed, and read only with your tokens. This can’t be changed later.' : 'Search and MCP open to anyone, listed in Fangorn’s registry. This can’t be changed later.'}</p>
+        </div>
+        <div className={styles.field}>
+          <div className={styles.fieldLabel}>What it shows</div>
+          {mineShown.map((o) => (
+            <label key={o.entry} className={styles.checkRow}>
+              <input type="checkbox" checked={picked.has(o.entry)} onChange={() => toggle(o.entry)} disabled={state.busy} />
+              <span>{o.label}{o.note && <span className={styles.controlNote}> · {o.note}</span>}</span>
             </label>
-            {fresh.on && <>
-              <input className={styles.input} value={freshName} placeholder="kelp-surveys" aria-label="New repo name" disabled={state.busy}
-                onChange={(e) => setFresh((f) => ({ ...f, name: e.target.value.toLowerCase() }))} />
-              {freshTaken
-                ? <p className={styles.formError}>You already have {freshName}: tick it above instead.</p>
-                : freshName && !REPO_NAME.test(freshName)
-                  ? <p className={styles.formError}>Lowercase letters, numbers, dots, dashes and underscores, 2 or more.</p>
-                  : <p className={styles.controlNote}>You add data to it once the app is made.</p>}
-            </>}
+          ))}
+          {ruled.map((r) => (
+            <label key={r} className={styles.checkRow}>
+              <input type="checkbox" checked onChange={() => toggle(r)} disabled={state.busy} />
+              <span>{r === extra?.entry && extra.label ? extra.label : describeFollow(r, wallet)}</span>
+            </label>
+          ))}
+          <p className={styles.controlNote}>Your private data isn’t included. It stays in your own view.</p>
+        </div>
+        <details className={`${styles.field} ${styles.more}`}>
+          <summary>Advanced</summary>
+          <div className={styles.field}>
+            <label className={styles.fieldLabel} htmlFor="app-description">Description</label>
+            <textarea id="app-description" className={styles.input} rows={3} maxLength={DESCRIPTION_MAX} value={description} disabled={state.busy}
+              onChange={(e) => setDescription(e.target.value)} placeholder="Recipes I've tried, one record per dish." />
+            <p className={styles.controlNote}>What’s in it. Agents read this when they connect.</p>
           </div>
-          <details className={`${styles.field} ${styles.more}`} open={othersOpen}>
-            <summary>From other publishers{ruled.length ? ` · ${ruled.length}` : ''}</summary>
-            {ruled.length > 0 && (
-              <ul className={styles.ruleList}>
-                {ruled.map((r) => (
-                  <li key={r}>
-                    <span>{r === extra?.entry && extra.label ? extra.label : describeFollow(r, wallet)}</span>
-                    <button type="button" className={styles.linkBtn} onClick={() => toggle(r)} disabled={state.busy} aria-label={`Remove ${r}`}>Remove</button>
-                  </li>
-                ))}
-              </ul>
-            )}
+          <div className={styles.field}>
+            <div className={styles.fieldLabel}>Other repos</div>
             <RuleBuilder taken={picked} disabled={state.busy} onAdd={(r) => setPicked((s) => new Set(s).add(r))} />
-            <p className={styles.controlNote}>Find repos on <a className={styles.resLink} href="#/explore">Explore</a>; each one’s page has “Add to my app”.</p>
-          </details>
-          <details className={`${styles.field} ${styles.more}`}>
-            <summary>Access · {price == null ? 'public' : `$${price} a call`}</summary>
-            <AccessField price={price} onChange={setPrice} rates={rates} disabled={state.busy} />
-          </details>
-          {rates?.metered && (
-            <div className={styles.field}>
-              <div className={styles.fieldLabel}>Running it</div>
-              <p className={styles.colText}>Your personal app is free. This one runs on your balance{price ? ', paid or not' : ''}.</p>
-              <RatesNote rates={rates} />
-            </div>
-          )}
-        </form>
-      )}
+          </div>
+        </details>
+        <p className={styles.controlNote}>Or ask an agent with an “Everything” token to make one for you.</p>
+      </form>
     </Modal>
   );
 }
