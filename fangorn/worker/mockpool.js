@@ -39,7 +39,8 @@ export function fakePool({ apps = {}, publish } = {}) {
       return ok({ routes: Object.entries(apps).filter(([, a]) => !a.paused && a.config.publishPerDay && (a.config.follow ?? []).some((f) => matches(f, pub, repo)))
         .map(([name, a]) => ({ name, runtime: a.runtime ?? 'pool', url: a.url ?? null, network: a.config.network, publishPerDay: a.config.publishPerDay, owner: a.owner ?? null })) });
     }
-    if (u.pathname === '/_pool/apps') return ok({ apps: Object.keys(apps).filter((n) => !owner || apps[n].owner === owner).map(status) });
+    // As westmarch's: the list has no config; GET /_pool/apps/<name> does.
+    if (u.pathname === '/_pool/apps') return ok({ apps: Object.keys(apps).filter((n) => !owner || apps[n].owner === owner).map((n) => { const { config: _c, ...rest } = status(n); return rest; }) });
     const m = u.pathname.match(/^\/_pool\/apps\/([^/]+)(?:\/(pause|resume|run))?$/);
     if (!m) return ok({ error: 'not found' }, 404);
     const [, name, action] = m, a = apps[name], theirs = !owner || !a || a.owner === owner;

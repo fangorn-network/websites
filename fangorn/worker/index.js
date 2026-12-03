@@ -175,6 +175,10 @@ function localCaller(env, req) {
   if (!isLocal(env, req)) return null;
   const address = req.headers.get('x-local-address');
   if (!/^0x[0-9a-fA-F]{40}$/.test(address ?? '')) throw fail(401, 'local mode: send x-local-address (the dev site does once you sign in)');
+  // `npm run local:sandbox`: an address that's one of SANDBOX_KEYS signs as that key (/api/sign), so publishes land on the
+  // sandbox chain end to end. Any other address is a mock caller: it can read and manage, not sign.
+  const name = Object.entries(sandboxOf(env, req) ?? {}).find(([, a]) => a.address.toLowerCase() === address.toLowerCase())?.[0];
+  if (name) return { address, wallet: `sandbox:${name}`, user: `sandbox:${name}` };
   return { address, wallet: `local:${address.toLowerCase()}`, user: `local:${address.toLowerCase()}` };
 }
 
@@ -222,7 +226,7 @@ const gatewayOf = (env, ctx, path = '/api/publish', site) => ({
 
 // The caller as a global grant, for publishing on their wallet: a Fangorn token as is, a Privy session resolved.
 const whoOf = async (req, env) => {
-  const local = localCaller(env, req), t = bearer(req);
+  const t = bearer(req), local = t?.startsWith('fgn_') ? null : localCaller(env, req); // a Fangorn token is itself, also locally
   return local ? { kind: 'global', ...local } : t && !t.startsWith('fgn_') ? { kind: 'global', ...await walletOf(privyOf(env), t) } : t;
 };
 

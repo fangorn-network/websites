@@ -135,7 +135,12 @@ export function apps(ctx) {
   };
 
   return {
-    async list(owner) { return (await pool.list(owner)).filter((a) => a.runtime !== 'dedicated').map(view); },
+    async list(owner) {
+      const listed = (await pool.list(owner)).filter((a) => a.runtime !== 'dedicated');
+      // The pool's list carries no config (westmarch's /_pool/apps): each app's own status does. A person has a few apps.
+      const full = await Promise.all(listed.map(async (a) => (a.config ? a : (await pool.get(a.name, owner)) ?? a)));
+      return full.map(view);
+    },
     async get(owner, name) { return view(await mine(owner, name)); },
 
     async create(owner, input) {

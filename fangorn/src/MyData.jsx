@@ -1,37 +1,53 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal } from './Modal';
-import { Fields } from './RepoPage';
 import { formatBytes } from './format';
-import { useMine, usePreview, download, titleOf, isFile, canPreview } from './me';
+import { useMine, useAdd, usePreview, download, titleOf, isFile, canPreview } from './me';
 import styles from './Home.module.css';
 
-// Your data: your private `me` repo, opened (src/me.js). Search it by meaning, preview images, download files. Adding goes
-// through AddData.jsx (onAdd). Agents read the same repo with my_search / my_get on fangorn.network/mcp.
+// Your stuff: search first, everything you've added below it as tiles. Drop files anywhere on the page (or pick them) to
+// add them; they're private (src/me.js, worker/mine.js). No repos, apps or ids: just your things.
 
-/** ponytail: the first SHOWN records; search reaches the rest. */
-const SHOWN = 100;
+/** ponytail: the first SHOWN tiles; search reaches the rest. */
+const SHOWN = 120;
+/** After an upload, look again this often until the index has it (it runs about once a minute). */
+const RECHECK_MS = 8000;
+const RECHECK_FOR_MS = 3 * 60_000;
 
-const kindOf = (r) => (isFile(r) ? r.payload.mime || 'file' : r.type);
+const kindOf = (r) => (isFile(r) ? (r.payload.mime || 'file').split('/').pop() : r.type);
+const textOf = (r) => (typeof r.payload?.text === 'string' ? r.payload.text : null);
 
-function Thumb({ record, file }) {
+function Tile({ record, file, onOpen }) {
   const url = usePreview(record, file);
-  if (!canPreview(record)) return <span className={styles.thumb} aria-hidden="true">{(kindOf(record).split('/').pop() || '·').slice(0, 4)}</span>;
-  return url ? <img className={styles.thumb} src={url} alt="" /> : <span className={`${styles.thumb} ${styles.skeleton}`} aria-hidden="true" />;
-}
-
-function Item({ record, file, onOpen }) {
+  const text = textOf(record);
   return (
     <li>
-      <button type="button" className={styles.mineItem} onClick={() => onOpen(record)}>
-        <Thumb record={record} file={file} />
-        <span className={styles.cellName}>{titleOf(record)}</span>
-        <span className={styles.cellSub}>{kindOf(record)}{typeof record.payload?.size === 'number' ? ` · ${formatBytes(record.payload.size)}` : ''}</span>
+      <button type="button" className={styles.tile} onClick={() => onOpen(record)}>
+        <span className={styles.tileFace}>
+          {canPreview(record)
+            ? (url ? <img src={url} alt="" /> : <span className={styles.skeleton} />)
+            : text ? <span className={styles.tileText}>{text}</span> : <span className={styles.tileKind}>{kindOf(record)}</span>}
+        </span>
+        <span className={styles.tileName}>{titleOf(record)}</span>
       </button>
     </li>
   );
 }
 
-function RecordPanel({ record, file, onClose }) {
+function PendingTile({ title }) {
+  return (
+    <li>
+      <div className={`${styles.tile} ${styles.tilePending}`} role="status">
+        <span className={styles.tileFace}><span className={styles.tileKind}>adding…</span></span>
+        <span className={styles.tileName}>{title}</span>
+      </div>
+    </li>
+  );
+}
+
+/** The fields worth showing someone: not the storage pointer, not what the title and preview already say. */
+const detailsOf = (payload = {}) => Object.entries(payload).filter(([k, v]) => !['src', 'title', 'name', 'text', 'mime', 'size'].includes(k) && v != null && typeof v !== 'object');
+
+function Panel({ record, file, onClose }) {
   const url = usePreview(record, file);
   const [state, setState] = useState({ busy: false, error: null });
   async function save() {
@@ -39,33 +55,76 @@ function RecordPanel({ record, file, onClose }) {
     try { await download(record, file); setState({ busy: false, error: null }); }
     catch (e) { setState({ busy: false, error: e.message }); }
   }
-  // src is the sealed copy in storage: of no use to anyone but this app, so it isn't shown.
-  const { src: _src, ...fields } = record?.payload ?? {};
+  const text = record && textOf(record);
   return (
     <Modal open={Boolean(record)} onClose={onClose} title={record ? titleOf(record) : ''} side>
       {record && <>
         {canPreview(record) && (url ? <img className={styles.preview} src={url} alt={titleOf(record)} /> : <div className={`${styles.preview} ${styles.skeleton}`} />)}
+        {text && <p className={styles.noteText}>{text}</p>}
         {isFile(record) && (
           <div className={styles.btnRow}>
             <button className={styles.primaryBtn} type="button" onClick={save} disabled={state.busy}>{state.busy ? 'Downloading…' : 'Download'}</button>
+            <span className={styles.controlNote}>{[record.payload.mime, typeof record.payload.size === 'number' && formatBytes(record.payload.size)].filter(Boolean).join(' · ')}</span>
           </div>
         )}
         {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
-        <div className={styles.drawerHead}>Details</div>
-        <Fields fields={fields} />
-        <p className={`${styles.controlNote} ${styles.drawerFoot}`}>
-          Agents get it with <code>my_get</code>, id <span className={styles.fieldValueMono}>{record.id}</span>.
-        </p>
+        {detailsOf(record.payload).length > 0 && (
+          <dl className={styles.facts}>
+            {detailsOf(record.payload).map(([k, v]) => <div key={k}><dt className={styles.fieldLabel}>{k}</dt><dd>{String(v)}</dd></div>)}
+          </dl>
+        )}
       </>}
     </Modal>
   );
 }
 
-export function MyData({ onAdd, mine }) {
-  const { records, error, search, file, refresh } = mine;
+/** Files dropped anywhere on the page: `onFiles(files)`. → whether something is being dragged over it. */
+function useDropAnywhere(onFiles) {
+  const [over, setOver] = useState(false);
+  const depth = useRef(0);
+  useEffect(() => {
+    const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files');
+    const enter = (e) => { if (hasFiles(e)) { depth.current++; setOver(true); } };
+    const leave = (e) => { if (hasFiles(e) && --depth.current <= 0) { depth.current = 0; setOver(false); } };
+    const overFn = (e) => { if (hasFiles(e)) e.preventDefault(); };
+    const drop = (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth.current = 0;
+      setOver(false);
+      if (e.dataTransfer.files.length) onFiles(e.dataTransfer.files);
+    };
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('dragover', overFn);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('dragover', overFn);
+      window.removeEventListener('drop', drop);
+    };
+  }, [onFiles]);
+  return over;
+}
+
+export function MyData() {
+  const { records, error, search, file, refresh } = useMine();
+  const [watching, setWatching] = useState(0); // until when to keep looking for new uploads
+  const { add, adding, settle, error: addError } = useAdd(useCallback(() => setWatching(Date.now() + RECHECK_FOR_MS), []));
+  const over = useDropAnywhere(add);
+  const picker = useRef(null);
   const [q, setQ] = useState('');
-  const [found, setFound] = useState(null); // { q, hits } | { q, error } while searching or searched
+  const [found, setFound] = useState(null); // { q, hits } | { q, error }
   const [open, setOpen] = useState(null);
+
+  // New uploads show once the index has them: look again until it does.
+  useEffect(() => {
+    if (!adding.length || Date.now() > watching) return undefined;
+    const t = setTimeout(refresh, RECHECK_MS);
+    return () => clearTimeout(t);
+  }, [adding.length, watching, records, refresh]);
+  useEffect(() => { if (records) settle(new Set(records.map((r) => r.id))); }, [records, settle]);
 
   async function go(event) {
     event.preventDefault();
@@ -75,49 +134,46 @@ export function MyData({ onAdd, mine }) {
     try { setFound({ q: text, hits: await search(text) }); }
     catch (e) { setFound({ q: text, error: e.message }); }
   }
-  const clear = () => { setQ(''); setFound(null); };
-  const shown = found?.hits ?? records ?? [];
+  const shown = found ? found.hits ?? [] : records ?? []; // while a search runs, nothing: not the old list
+  const empty = records?.length === 0 && !adding.length;
 
   return (
-    <section className={styles.section} id="your-data" aria-label="Your data">
-      <div className={styles.toolbar}>
-        <h2 className={styles.h2}>Your data</h2>
-        <button className={styles.primaryBtn} type="button" onClick={onAdd}>Add</button>
-      </div>
-      <p className={styles.controlNote}>Private: only you, and agents you connect below, can read it.</p>
-      {records?.length > 0 && (
-        <form className={styles.mineSearch} onSubmit={go} role="search">
-          <input className={styles.input} type="search" placeholder="Search by meaning: “receipt from May”" aria-label="Search your data"
-            value={q} onChange={(e) => { setQ(e.target.value); if (!e.target.value) setFound(null); }} />
-          <button className={styles.ghostBtnSm} type="submit">Search</button>
-          {found && <button className={styles.ghostBtnSm} type="button" onClick={clear}>Clear</button>}
-        </form>
-      )}
-      {records === undefined && <p className={styles.pending} role="status">Opening your data…</p>}
+    <section className={styles.stuff} aria-label="Your stuff">
+      <form className={styles.hero} onSubmit={go} role="search">
+        <input className={styles.heroInput} type="search" autoFocus placeholder={empty ? 'Add something, then search it by what it’s about' : 'Search your stuff… “receipt from May”'}
+          aria-label="Search your stuff" value={q} disabled={empty}
+          onChange={(e) => { setQ(e.target.value); if (!e.target.value) setFound(null); }} />
+        <button className={styles.ghostBtnSm} type="button" onClick={() => picker.current?.click()}>Add files</button>
+        <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = ''; }} aria-label="Add files" />
+      </form>
+      <p className={styles.heroNote}>Private: only you and the agents you connect can see it. Drop files anywhere to add them.</p>
+
+      {addError && <p className={styles.formError} role="alert">{addError}</p>}
+      {records === undefined && <p className={styles.pending} role="status">Opening your stuff…</p>}
       {records === null && (
         <div className={styles.accountNotice} role="status">
-          <p>Couldn’t open your data. {error}</p>
+          <p>Couldn’t open your stuff. {error}</p>
           <button className={styles.ghostBtnSm} type="button" onClick={refresh}>Try again</button>
         </div>
       )}
-      {records?.length === 0 && (
-        <div className={styles.emptyState}>
-          <h3 className={styles.cardTitle}>Nothing here yet</h3>
-          <p>Add a file, or ask a connected agent to save something. It’s searchable about a minute later.</p>
-        </div>
+      {empty && (
+        <button type="button" className={styles.dropHint} onClick={() => picker.current?.click()}>
+          Drop photos, PDFs or notes here, or ask your agent to save something for you.
+        </button>
       )}
       {found?.hits === null && <p className={styles.pending} role="status">Searching…</p>}
       {found?.error && <p className={styles.formError} role="alert">{found.error}</p>}
       {found?.hits?.length === 0 && <p className={styles.controlNote}>Nothing like “{found.q}”.</p>}
-      {shown.length > 0 && (!found || found.hits) && (
-        <ul className={styles.mineList} aria-label={found ? `Results for ${found.q}` : 'Your records'}>
-          {shown.slice(0, SHOWN).map((r) => <Item key={r.id} record={r} file={file} onOpen={setOpen} />)}
+      {found?.hits?.length > 0 && <p className={styles.controlNote}>Closest to “{found.q}” first · <button type="button" className={styles.linkBtn} onClick={() => { setQ(''); setFound(null); }}>show everything</button></p>}
+      {(shown.length > 0 || (!found && adding.length > 0)) && (
+        <ul className={styles.tiles} aria-label={found ? `Results for ${found.q}` : 'Your stuff'}>
+          {!found && adding.map((a) => <PendingTile key={a.id} title={a.title} />)}
+          {shown.slice(0, SHOWN).map((r) => <Tile key={r.id} record={r} file={file} onOpen={setOpen} />)}
         </ul>
       )}
       {!found && records?.length > SHOWN && <p className={styles.controlNote}>Showing {SHOWN} of {records.length.toLocaleString()}. Search to find the rest.</p>}
-      <RecordPanel record={open} file={file} onClose={() => setOpen(null)} />
+      {over && <div className={styles.dropCover} aria-hidden="true"><span>Drop to add to your stuff</span></div>}
+      <Panel record={open} file={file} onClose={() => setOpen(null)} />
     </section>
   );
 }
-
-export { useMine };

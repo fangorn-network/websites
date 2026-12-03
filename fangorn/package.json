@@ -6,6 +6,7 @@
     "dev": "vite",
     "local": "node scripts/local.mjs",
     "local:pool": "node scripts/local.mjs --pool",
+    "local:sandbox": "node scripts/local.mjs --sandbox",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
