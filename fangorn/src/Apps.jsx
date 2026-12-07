@@ -440,10 +440,10 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
           <input id="app-name" className={styles.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="Recipes" disabled={state.busy} autoFocus />
         </div>
         <div className={styles.field}>
-          <div className={styles.fieldLabel}>Who can see it</div>
-          <div className={styles.agentChoices} role="group" aria-label="Who can see it">
-            <button type="button" className={styles.ghostBtnSm} aria-pressed={isPrivate} disabled={state.busy} onClick={() => setPrivate(true)}>Only you</button>
-            <button type="button" className={styles.ghostBtnSm} aria-pressed={!isPrivate} disabled={state.busy} onClick={() => setPrivate(false)}>Anyone with the link</button>
+          <div className={styles.fieldLabel}>Visibility</div>
+          <div className={styles.agentChoices} role="group" aria-label="Visibility">
+            <button type="button" className={styles.ghostBtnSm} aria-pressed={isPrivate} disabled={state.busy} onClick={() => setPrivate(true)}>Private</button>
+            <button type="button" className={styles.ghostBtnSm} aria-pressed={!isPrivate} disabled={state.busy} onClick={() => setPrivate(false)}>Public</button>
           </div>
           <p className={styles.controlNote}>{isPrivate ? 'Sealed, and read only with your tokens. This can’t be changed later.' : 'Search and MCP open to anyone, listed in Fangorn’s registry. This can’t be changed later.'}</p>
         </div>
