@@ -2,13 +2,15 @@ import { useState } from 'react';
 import { CopyButton } from './CopyButton';
 import { useAuth } from './authContext';
 import { usePublisher } from './account';
-import { useApi, useApps, appTitle, followSummary, NewAppDialog } from './Apps';
+import { Modal } from './Modal';
+import { useApi, useApps, useRates, appTitle, followSummary, NewAppDialog, AccessField, priceOf, pricesOf, priceError } from './Apps';
 import styles from './Home.module.css';
 
 // Views: what you own over your data (in the pool, /api/apps; called apps there). Each follows repos, indexes their
 // records and serves a search and an MCP server. Your private view (the personal app, `<you>/me`, sealed, made at sign-in)
 // is always first and can't be removed. Others, made here or by an agent (create_app), are private (sealed, read with your
-// tokens: worker/index.js /api/grant) or public (a link, and a listing in the registry). Paid views are shelved.
+// tokens: worker/index.js /api/grant) or public (a link, and a listing in the registry). A public view is free or paid:
+// a price per call, over x402, to its owner's wallet (PriceDialog; worker/apps.js prices).
 
 const PERSONAL_REPO = 'me';
 
@@ -17,6 +19,35 @@ function NewView({ wallet, create, onClose }) {
   if (!repos && !error) return null; // the dialog starts from what you have: wait for the list
   return <NewAppDialog open onClose={onClose} wallet={wallet} repos={(repos ?? []).filter((r) => r.repo !== PERSONAL_REPO)} create={create} />;
 }
+
+/** A public view's price: free, or USD a call. Saved with PATCH /api/apps/<name> { prices }. */
+function PriceDialog({ app, rates, api, onClose }) {
+  const [price, setPrice] = useState(() => priceOf(app));
+  const [state, setState] = useState({ busy: false, error: null });
+  // Saved while payments were on another network (test USDC, say): saving again moves it to the one in force.
+  const was = app.config?.x402?.network, moved = Boolean(was && rates?.network && was !== rates.network);
+  const changed = price !== priceOf(app) || moved;
+  async function save() {
+    setState({ busy: true, error: null });
+    try {
+      await api('PATCH', `/api/apps/${app.name}`, { prices: pricesOf(price) });
+      onClose(true);
+    } catch (e) { setState({ busy: false, error: e.message }); }
+  }
+  return (
+    <Modal open onClose={() => onClose(false)} title={`Price: ${appTitle(app)}`} footer={(
+      <>
+        {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
+        <button className={styles.primaryBtn} type="button" onClick={save} disabled={state.busy || !changed || Boolean(priceError(price))}>{state.busy ? 'Saving…' : 'Save'}</button>
+      </>
+    )}>
+      <AccessField price={price} onChange={setPrice} rates={rates} disabled={state.busy} id={`access-${app.name}`} />
+      {moved && <p className={styles.controlNote}>This view still takes payment the old way. Save to update it.</p>}
+    </Modal>
+  );
+}
+
+const priceLabel = (p) => `$${Number(p.toFixed(6))} a call`;
 
 function Endpoint({ label, url }) {
   return (
@@ -32,7 +63,10 @@ export function Views() {
   const wallet = user?.wallet?.address;
   const api = useApi();
   const { apps, error, create, refresh } = useApps({ withPersonal: true });
+  const rates = useRates(); // freeApps, mostApps: the tiers' view limits (src/tiers.js)
+  const named = apps?.filter((a) => !a.personal).length;
   const [making, setMaking] = useState(false);
+  const [pricing, setPricing] = useState(null); // the view whose price is open
   const [busy, setBusy] = useState({ name: null, what: null, error: null }); // what: 'confirm' | 'remove' | 'pause' | 'resume'
   const sorted = apps && [...apps].sort((a, b) => Number(b.personal) - Number(a.personal));
 
@@ -53,7 +87,8 @@ export function Views() {
         <h2 className={styles.h2}>Views</h2>
         <button className={styles.ghostBtnSm} type="button" onClick={() => setMaking(true)}>New view</button>
       </div>
-      <p className={styles.controlNote}>A view follows repos, indexes their records, and answers search and MCP. An agent with an “Everything” token can make and change them too.</p>
+      <p className={styles.controlNote}>A view follows repos, indexes their records, and answers search and MCP. An agent with an “Everything” token can make and change them too.
+        {rates?.freeApps != null && named != null && <> {Math.min(named, rates.freeApps)} of {rates.freeApps} free views used{rates.metered && rates.mostApps > rates.freeApps ? '; more are pay as you go' : ''}.</>}</p>
       {error && <p className={styles.formError} role="alert">{error}</p>}
       {!apps && !error && <p className={styles.pending} role="status">Loading…</p>}
       {sorted?.map((a) => (
@@ -63,9 +98,11 @@ export function Views() {
             <span className={styles.controlNote}>
               {a.personal ? 'private · default' : a.private ? 'private' : 'public'}
               {' · '}{a.personal ? 'everything you add here or through an agent' : followSummary(a.config?.follow, wallet)}
+              {priceOf(a) != null ? ` · ${priceLabel(priceOf(a))}` : ''}
               {a.config?.paused ? ' · paused' : ''}
             </span>
             {!a.personal && busy.name !== a.name && <>
+              {!a.private && <button className={styles.ghostBtnSm} type="button" disabled={working} onClick={() => setPricing(a)}>Price</button>}
               <button className={styles.ghostBtnSm} type="button" disabled={working} onClick={() => act(a.name, a.config?.paused ? 'resume' : 'pause')}>{a.config?.paused ? 'Resume' : 'Pause'}</button>
               <button className={styles.ghostBtnSm} type="button" disabled={working} onClick={() => setBusy({ name: a.name, what: 'confirm', error: null })}>Remove</button>
             </>}
@@ -92,6 +129,7 @@ export function Views() {
           </div>
         </div>
       ))}
+      {pricing && <PriceDialog app={pricing} rates={rates} api={api} onClose={(saved) => { setPricing(null); if (saved) refresh(); }} />}
       {making && <NewView wallet={wallet} create={create} onClose={() => { setMaking(false); refresh(); }} />}
     </section>
   );

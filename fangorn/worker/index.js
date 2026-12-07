@@ -14,20 +14,23 @@
 //                                        Fangorn token, "agent" (default: me, publish, apps) or "data" (me), replacing that preset's last one
 //   DELETE /api/tokens  { preset? }      Authorization: <Privy access token>  → {}: that preset's token, or every one
 // Scopes (worker/grants.js): me (their `me` repo, read and publish), publish (any of their repos), apps (make, change,
-// remove and pay for apps: /api/apps, /api/balance, /api/plan). Publishing past `me` needs publish; a signed-in session has all.
-//   GET    /api/me                       Fangorn token or Privy  → { address, plan, paidThrough, usage, limits, apps }
+// remove and pay for apps: /api/apps, /api/balance). Publishing past `me` needs publish; a signed-in session has all.
+//   GET    /api/me                       Fangorn token or Privy  → { address, usage, limits, apps }
 //   GET    /api/me/records | /api/me/search?q= | /api/me/file/<id>   Privy  → their `me` repo, opened (worker/mine.js)
 //   POST   /api/publish (also /publish)  Fangorn token  → into the caller's repos, wherever they're hosted (worker/gateway.js)
-//   POST   /api/plan  { months }         Fangorn token or Privy  [PAYMENT-SIGNATURE]  → the pro plan, paid over x402 (not offered)
 //   POST   /api/balance { usd }          Fangorn token or Privy  [PAYMENT-SIGNATURE]  → { balance }: a top-up for apps, over x402
 //   GET    /api/rates                    → what an app costs to run (worker/billing.js), and Fangorn's fee on sales, for the page
 //
 // Every BILL_EVERY (the cron in wrangler.jsonc) apps besides personal ones are billed by use against their owners'
 // balances, and paused at $0 (worker/billing.js). BILLING_MARKUP overrides the markup over Cloudflare's prices.
 //
-// BILLING=metered turns all of that on: app balances and their bills, pay as you go past the free allowance, the pro
-// plan. Unset, the site is on the free tier: a personal app plus FREE_TIER_APPS (worker/apps.js) other app, no bills,
-// and no payment taken for infra (/api/balance and /api/plan refuse, publishes past the allowance wait for next month).
+// BILLING=metered turns all of that on: app balances and their bills, pay as you go past the free allowance.
+// Unset, the site is on the free tier alone (src/tiers.js): a personal app plus free.views others, no bills, and
+// no payment taken for infra (/api/balance refuses, publishes past the allowance wait for next month).
+// The tiers' numbers are src/tiers.js; TIERS (JSON) overrides any of them for an environment.
+//   GET    /api/tiers                    → { tiers, lines, metered }: the tiers in force, for the pages that show them
+//   POST   /api/me/repos { name }        Fangorn token or Privy  → { repos }: a private repo, in their personal app
+//   DELETE /api/me/repos/<name>          Fangorn token or Privy  → { repos }: no longer followed (its records stay on chain, sealed)
 // Infra costs real dollars, so staging (paid in testnet USDC) stays free tier; turn it on where payments are real.
 // App owners' own prices (selling an app's reads) work either way: that's their money, not ours.
 //   /api/apps …                          Fangorn token or Privy: their apps in the pool (worker/apps.js)
@@ -47,10 +50,10 @@
 //
 //   POST   /api/deploy  …  a dedicated deployment request (worker/deploy.js): a PR to the ops repo, paid over x402 v1
 //
-// Bindings: ASSETS; KV GRANTS and DEPLOYS; Durable Object METER (class Meter: each account's usage and plan); service
-// POOL (westmarch-pool). Vars: PRIVY_APP_ID, PAY_TO (Fangorn's treasury: plan and pay-as-you-go payments, and Fangorn's
+// Bindings: ASSETS; KV GRANTS and DEPLOYS; Durable Object METER (class Meter: each account's usage and balance); service
+// POOL (westmarch-pool). Vars: PRIVY_APP_ID, PAY_TO (Fangorn's treasury: pay-as-you-go payments, and Fangorn's
 // side of each split), X402_NETWORK (default eip155:8453, Base), X402_FACILITATOR (default PayAI), FEE_BPS (default 0: no fee, no splits),
-// BASE_RPC_URL?, REGISTRY_URL?, COMP_ADDRESSES? (testnet: pro without paying, see compOf), DEPLOYMENT? (JSON: another deployment of Base Sepolia, e.g. a local sandbox chain).
+// BASE_RPC_URL?, REGISTRY_URL?, DEPLOYMENT? (JSON: another deployment of Base Sepolia, e.g. a local sandbox chain).
 // Sandbox only (never production, only on localhost): SANDBOX_KEYS (JSON { name: private key }) signs in place of Privy,
 // and POST /api/dev/token { who } issues those names' Fangorn tokens. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY, POOL_ADMIN_TOKEN (the pool's ADMIN_TOKEN), SPLITS_KEY
 // (makes owners' splits on Base; a few cents of gas each), GITHUB_TOKEN (for /api/deploy).
@@ -60,12 +63,13 @@ import { PrivyClient } from '@privy-io/node';
 import { deployedNetwork } from '@fangorn-network/westmarch/core/network';
 import { grants, appOf, reposOf, perDayOf, updateFor, allows, scopesOf, grantView, SITE_AUD, MAX_BATCH } from './grants.js';
 import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy.js';
-import { apps, route as appsRoute, FREE_TIER_APPS } from './apps.js';
-import { publish, mcpPublish, receiptOf, personalName, personalConfig, ensurePersonal } from './gateway.js';
-import { meter, PLANS, MAX_MONTHS, usd } from './meter.js';
-import { billAll, ratesOf, MARKUP, MIN_BALANCE, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS } from './billing.js';
+import { apps, route as appsRoute, viewLimits } from './apps.js';
+import { publish, mcpPublish, receiptOf, personalName, personalConfig, ensurePersonal, addPrivateRepo, removePrivateRepo, privateReposOf } from './gateway.js';
+import { meter, usd } from './meter.js';
+import { tiers, setTiers, describe } from '../src/tiers.js';
+import { billAll, ratesOf, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS } from './billing.js';
 import { poolOf } from './pool.js';
-import { cardFor, cardPathOf, bindCard } from './cards.js';
+import { cardFor, cardPathOf, bindCard, unbindCard } from './cards.js';
 import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
 import { splits } from './splits.js';
 import { getAddress } from 'viem';
@@ -87,15 +91,14 @@ const withCors = (res) => { const out = new Response(res.body, res); for (const 
 const bearer = (req) => req.headers.get('authorization')?.match(/^Bearer\s+(\S+)/i)?.[1];
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
-/** Each account's usage and plan (worker/meter.js), one per address. */
+/** Each account's usage and balance (worker/meter.js), one per address. */
 export class Meter extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); this.m = meter(ctx.storage); }
-  state(o) { return this.m.state(o); }
-  reserve(n, o) { return this.m.reserve(n, o); }
+  constructor(ctx, env) { super(ctx, env); setTiers(env.TIERS); this.m = meter(ctx.storage); }
+  state() { return this.m.state(); }
+  reserve(n) { return this.m.reserve(n); }
   release(n) { return this.m.release(n); }
   landed() { return this.m.landed(); }
   paid(p) { return this.m.paid(p); }
-  subscribe(p) { return this.m.subscribe(p); }
   topUp(p) { return this.m.topUp(p); }
   balance() { return this.m.balance(); }
   billApp(name, usage, o) { return this.m.billApp(name, usage, o); }
@@ -182,20 +185,7 @@ function localCaller(env, req) {
   return { address, wallet: `local:${address.toLowerCase()}`, user: `local:${address.toLowerCase()}` };
 }
 
-// COMP_ADDRESSES: comma-separated addresses that get the pro plan without paying, to test paid flows. Testnet only:
-// ignored unless payments are on Base Sepolia (X402_NETWORK eip155:84532) and outside production.
-const TESTNET = 'eip155:84532';
-const compOf = (env, address) => env.COMP_ADDRESSES && env.X402_NETWORK === TESTNET && env.ENVIRONMENT !== 'production'
-  && env.COMP_ADDRESSES.toLowerCase().split(/[\s,]+/).includes(address.toLowerCase()) ? 'pro' : undefined;
-const meterOf = (env) => (address) => {
-  const stub = env.METER.get(env.METER.idFromName(address.toLowerCase())), comp = compOf(env, address);
-  if (!comp) return stub;
-  return {
-    state: () => stub.state({ comp }), reserve: (n) => stub.reserve(n, { comp }),
-    release: (n) => stub.release(n), landed: () => stub.landed(), paid: (p) => stub.paid(p), subscribe: (p) => stub.subscribe(p),
-    topUp: (p) => stub.topUp(p), balance: () => stub.balance(), billApp: (n, u, o) => stub.billApp(n, u, o), stopped: (n, on) => stub.stopped(n, on), forget: (n) => stub.forget(n),
-  };
-};
+const meterOf = (env) => (address) => env.METER.get(env.METER.idFromName(address.toLowerCase()));
 // A real pool (POOL + POOL_ADMIN_TOKEN) wins, also locally (`pnpm run local:pool`); LOCAL_MOCKS without one is the mock.
 const mockPool = (env) => Boolean(env.LOCAL_MOCKS) && env.ENVIRONMENT !== 'production' && !(env.POOL && env.POOL_ADMIN_TOKEN);
 const poolFrom = (env) => {
@@ -221,7 +211,7 @@ const mineOf = (env) => (reader ??= mine({ pool: poolFrom(env), grants: grants(e
 const meteredOf = (env) => env.BILLING === 'metered';
 const gatewayOf = (env, ctx, path = '/api/publish', site) => ({
   grants: grants(env.GRANTS), meter: meterOf(env), pool: poolFrom(env), fetcher: fetch, site,
-  x402: meteredOf(env) ? wallFor(env, `POST ${path}`, 'one publish past your plan') : null, waitUntil: (p) => ctx?.waitUntil?.(p),
+  x402: meteredOf(env) ? wallFor(env, `POST ${path}`, 'one publish past the free tier') : null, waitUntil: (p) => ctx?.waitUntil?.(p),
 });
 
 // The caller as a global grant, for publishing on their wallet: a Fangorn token as is, a Privy session resolved.
@@ -234,13 +224,15 @@ const whoOf = async (req, env) => {
 // owner's wallet. Set FEE_BPS to take one again: each owner then gets a split (worker/splits.js), which needs PAY_TO and SPLITS_KEY.
 const feeOf = (env) => (env.FEE_BPS ? Number(env.FEE_BPS) : 0);
 
-// `req`/`ctx`: the caller's request, so a new app's agent card can be bound on their wallet. Without them, no cards.
+// `req`/`ctx`: the caller's request, so an app's agent card can be bound (on create) and unbound (on remove) on their
+// wallet. Without them, no cards.
 const appsOf = (env, site, req, ctx) => {
   const pay = x402Of(env);
   let made;
+  // A card (un)bound on the caller's wallet, through the app, unmetered.
+  const cardPublish = async (body) => publish(gatewayOf(env, ctx, '/api/publish', site), await whoOf(req, env), body, req, { unmetered: true });
   return apps({
     pool: poolFrom(env),
-    plan: async (address) => (await meterOf(env)(address).state()).plan,
     payToFor: async (owner) => {
       if (!feeOf(env)) return { payTo: getAddress(owner) };
       if (!env.PAY_TO) throw fail(503, 'selling is not set up yet (PAY_TO)');
@@ -249,16 +241,15 @@ const appsOf = (env, site, req, ctx) => {
     },
     x402: pay, chain: chain(), site,
     balance: (address) => meterOf(env)(address).balance(),
-    ...(meteredOf(env) ? { billNow: (owner, name) => billOne(env, owner, name) } : { freeApps: true, perOwner: FREE_TIER_APPS }),
+    ...(meteredOf(env) && { metered: true, billNow: (owner, name) => billOne(env, owner, name) }),
     ...(req && {
-      bindCard: async (s) => bindCard(s, {
-        site, publish: async (body) => publish(gatewayOf(env, ctx, '/api/publish', site), await whoOf(req, env), body, req, { unmetered: true }),
-      }),
+      bindCard: async (s) => bindCard(s, { site, publish: cardPublish }),
+      unbindCard: async (s) => unbindCard(s, { publish: cardPublish }),
     }),
   });
 };
 
-const markupOf = (env) => (env.BILLING_MARKUP != null ? Number(env.BILLING_MARKUP) : MARKUP);
+const markupOf = (env) => (env.BILLING_MARKUP != null ? Number(env.BILLING_MARKUP) : tiers().payg.viewMarkup);
 
 /** One app's bill now (before it's removed): its usage since the last look, then forgotten. */
 async function billOne(env, owner, name) {
@@ -289,7 +280,7 @@ async function topUp(req, env, address, body, site) {
   const m = meterOf(env)(address);
   const { balance, stopped } = await m.topUp({ usd: amount, tx: receipt?.transaction ?? null, network: receipt?.network ?? null });
   const resumed = [];
-  if (balance >= MIN_BALANCE && stopped.length) {
+  if (balance >= tiers().payg.minBalance && stopped.length) {
     const pool = poolFrom(env);
     for (const name of stopped) {
       try { await pool.action(name, 'resume', address.toLowerCase()); resumed.push(name); } catch { /* removed meanwhile */ }
@@ -301,35 +292,18 @@ async function topUp(req, env, address, body, site) {
   return out;
 }
 
-/** /api/me: who, their plan and usage, and their apps. */
+/** /api/me: who, their usage, and their apps. */
 async function me(env, address, site) {
   const s = await meterOf(env)(address).state();
   const list = env.POOL || env.LOCAL_MOCKS ? await appsOf(env, site).list(address).catch(() => []) : [];
+  const personal = list.find((a) => a.name === personalName(address)), views = viewLimits(meteredOf(env));
   return {
-    address, plan: s.plan, paidThrough: s.paidThrough, month: s.month, usage: s.used, limits: s.limits, payments: s.payments.slice(0, 10), apps: list, personal: personalName(address),
+    // limits: the tier's numbers for this account; usage.commits (this month's) and usage.stored count against them (worker/meter.js).
+    tier: { ...views, views: list.filter((a) => !a.personal).length, privateRepos: tiers().free.privateRepos, metered: meteredOf(env) },
+    repos: privateReposOf(personal?.config, address),
+    address, month: s.month, usage: s.used, limits: s.limits, payments: s.payments.slice(0, 10), apps: list, personal: personalName(address),
     balance: s.balance, spend: s.spend, stopped: s.stopped,
   };
-}
-
-/** POST /api/plan { months }: the pro plan, paid up front over x402. Recorded only once the payment settled. */
-async function plan(req, env, address, body) {
-  if (!meteredOf(env)) throw fail(403, 'no payments here: this is the free tier');
-  const months = Number(body.months ?? 1);
-  if (!Number.isInteger(months) || months < 1 || months > MAX_MONTHS) throw fail(400, `months: 1 to ${MAX_MONTHS}`);
-  if (!env.PAY_TO) throw fail(503, 'payments are not set up yet');
-  const due = PLANS.pro.usdMonth * months, wall = wallFor(env, 'POST /api/plan', 'Fangorn pro plan');
-  const res = await wall.charge(req, usd(due), async () => json({ plan: 'pro', months, due }), { body });
-  if (!res.ok) return withCors(res);
-  const receipt = receiptOf(res);
-  const account = await meterOf(env)(address).subscribe({ months, usd: due, tx: receipt?.transaction ?? null, network: receipt?.network ?? null });
-  // Their personal app, if they have one, gets the plan's daily publishes.
-  if (env.POOL) {
-    const pool = poolFrom(env), name = personalName(address);
-    if (await pool.get(name, address.toLowerCase()).catch(() => null)) await pool.put(name, personalConfig(address, 'pro'), address.toLowerCase(), { hostname: false }).catch(() => {});
-  }
-  const out = json({ ...account, months, paid: usd(due), transaction: receipt?.transaction ?? null });
-  for (const [k, v] of res.headers) if (/^(x-)?payment-response$/i.test(k)) out.headers.set(k, v);
-  return out;
 }
 
 async function api(req, env, ctx, path) {
@@ -367,7 +341,7 @@ async function api(req, env, ctx, path) {
   // The account page, at sign-in: make sure their personal app exists, then the same as GET /api/me.
   if (path === '/api/me/app' && req.method === 'POST') {
     const address = await callerOf(req, env);
-    await ensurePersonal({ pool: poolFrom(env) }, address, (await meterOf(env)(address).state()).plan);
+    await ensurePersonal({ pool: poolFrom(env) }, address);
     return json(await me(env, address, new URL(req.url).origin));
   }
   if (path === '/api/publish' && req.method === 'POST') {
@@ -375,9 +349,19 @@ async function api(req, env, ctx, path) {
     try { return withCors(await publish(gatewayOf(env, ctx, '/api/publish', new URL(req.url).origin), await whoOf(req, env), body, req)); }
     catch (e) { if (e.status === 402) return json({ error: e.message, ...e.body }, 402); throw e; }
   }
-  if (path === '/api/plan' && req.method === 'POST') return plan(req, env, await callerOf(req, env, 'apps'), body);
+  // Private repos in their personal app (worker/gateway.js): sealed, read only by them. → { repos }
+  if (path === '/api/me/repos' && req.method === 'POST') {
+    const address = await callerOf(req, env);
+    return json({ repos: await addPrivateRepo({ pool: poolFrom(env) }, address, String(body.name ?? '').trim().toLowerCase()) });
+  }
+  if (path.startsWith('/api/me/repos/') && req.method === 'DELETE') {
+    const address = await callerOf(req, env);
+    return json({ repos: await removePrivateRepo({ pool: poolFrom(env) }, address, decodeURIComponent(path.slice('/api/me/repos/'.length))) });
+  }
+  // The pricing tiers in force here (src/tiers.js, TIERS), for the pages that show them.
+  if (path === '/api/tiers' && req.method === 'GET') return json({ tiers: tiers(), lines: describe(), metered: meteredOf(env) });
   if (path === '/api/balance' && req.method === 'POST') return topUp(req, env, await callerOf(req, env, 'apps'), body, new URL(req.url).origin);
-  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: MIN_BALANCE, topUps: TOP_UPS, network: x402Of(env).network, feeBps: feeOf(env), metered: meteredOf(env), ...(!meteredOf(env) && { freeApps: FREE_TIER_APPS }) });
+  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: tiers().payg.minBalance, topUps: TOP_UPS, network: x402Of(env).network, feeBps: feeOf(env), metered: meteredOf(env), freeApps: viewLimits(meteredOf(env)).free, mostApps: viewLimits(meteredOf(env)).most });
   if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin, req, ctx), req.method, path, await callerOf(req, env, 'apps'), body));
   if (path === '/api/grants') {
     const who = await walletOf(privyOf(env), bearer(req));
@@ -480,6 +464,7 @@ async function registry(req, path, env) {
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url), path = url.pathname === '/publish' ? '/api/publish' : url.pathname;
+    try { setTiers(env.TIERS); } catch (e) { return json({ error: e.message }, 500); } // a typo in TIERS fails loudly, not as wrong limits
     if (req.method === 'OPTIONS' && (path === '/mcp' || path.startsWith('/api/') || path.startsWith('/apps/'))) return new Response(null, { headers: CORS });
     try {
       if (path === '/api/repos' && req.method === 'GET') return registry(req, path, env);
@@ -491,6 +476,10 @@ export default {
           site: url.origin,
           me: async (token) => me(env, await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env), url.origin),
           personal: async (token, tool, args) => personalTool(env, token, tool, args),
+          createRepo: async (token, name) => {
+            const address = await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env);
+            return addPrivateRepo({ pool: poolFrom(env) }, address, name);
+          },
           appTool: async (token, tool, args) => {
             const as = new Request(req.url, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
             return runAppTool(appsOf(env, url.origin, as, ctx), await callerOf(as, env, 'apps'), tool, args);
@@ -534,5 +523,5 @@ export default {
       return await api(req, env, ctx, path);
     } catch (e) { return json({ error: e?.message ?? String(e), ...(e?.body && typeof e.body === 'object' ? e.body : {}) }, e?.status ?? 400); }
   },
-  async scheduled(_event, env, ctx) { ctx.waitUntil(billing(env)); },
+  async scheduled(_event, env, ctx) { setTiers(env.TIERS); ctx.waitUntil(billing(env)); },
 };

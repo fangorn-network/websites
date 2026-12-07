@@ -1,6 +1,6 @@
 // x402 v2 for fangorn.network's own endpoints. The paywall is westmarch's (@fangorn-network/westmarch/worker/paywall,
 // the same code every app runs); this adds priced(): one route whose price is set per request, which /api/publish (pay
-// as you go) and /api/plan (months) use. Payments: USDC, `exact` scheme, on X402_NETWORK (default Base mainnet,
+// as you go) and /api/balance (top-ups) use. Payments: USDC, `exact` scheme, on X402_NETWORK (default Base mainnet,
 // eip155:8453), to PAY_TO, verified and settled by X402_FACILITATOR (default PayAI, which serves Base mainnet without
 // keys). Settled only when the handler answered without error.
 

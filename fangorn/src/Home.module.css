@@ -1177,6 +1177,7 @@ details > summary.h2 { cursor: pointer; }
 .controlNote { margin-top: 10px; font-size: 0.875rem; color: var(--sub); }
 
 .agentChoices { display: flex; flex-wrap: wrap; gap: 8px; }
+.agentChoices button { display: inline-flex; align-items: center; gap: 6px; }
 .agentChoices button[aria-pressed="true"] { border-color: var(--hi); background: var(--s3); color: var(--ink); }
 
 .publicTitle { overflow-wrap: anywhere; }
@@ -1356,7 +1357,24 @@ button.tabOn { border-bottom-color: var(--hi); }
 .pricingEdit { margin: 8px 0 12px; }
 textarea.input { resize: vertical; font: inherit; }
 
-/* Your stuff (MyData.jsx): search first, tiles below, drop anywhere */
+/* Your data (MyData.jsx): search on top, repos on the left, the open one's records on the right, drop anywhere */
+.files { min-width: 0; }
+.files .toolbar { margin-bottom: 4px; }
+.files .heroNote { margin: 0 0 14px; }
+.files .repoTitle { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.files .repoTitle .h2 { margin: 0; overflow-wrap: anywhere; }
+.fileActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.folderFoot { margin-top: 14px; }
+.pendingFiles { list-style: none; margin: 0 0 10px; padding: 0; opacity: 0.6; }
+.pendingFiles li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 16px; border: 1px dashed var(--line2); border-radius: 10px; }
+.pendingFiles li + li { margin-top: 6px; }
+.files { margin-top: 24px; }
+.crumb { color: var(--sub); font-weight: 600; }
+.crumb:hover { color: var(--hi2); }
+@media (max-width: 640px) {
+  .files .toolbar { flex-wrap: wrap; gap: 10px; }
+  .fileActions { justify-content: flex-start; }
+}
 .account { max-width: 960px; }
 .accountBar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-bottom: 8px; }
 .accountBar .input { width: auto; }

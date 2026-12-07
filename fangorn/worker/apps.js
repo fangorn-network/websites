@@ -1,6 +1,6 @@
 // /api/apps: a person's apps in the pool. The pool (westmarch's worker/pool.js) is the source of truth; this is the
 // same control-plane API (westmarch's src/control.js, `westmarch apps --api https://fangorn.network/api`) with
-// fangorn.network's policy on top: plans, how much gas an app may spend, and prices with Fangorn's share split on chain.
+// fangorn.network's policy on top: the free tier, how much gas an app may spend, and prices with Fangorn's share split on chain.
 //
 //   GET    /api/apps                              → { apps: [{ name, deployed, url, mcp, personal, config, … }] }
 //   POST   /api/apps        { name, network, follow, title?, instructions?, publishPerDay?, publishView?, prices? }
@@ -13,9 +13,9 @@
 // <name> in a path is the app's name in the pool: <name>-sepolia on Base Sepolia, <name> on Base.
 //
 // Policy:
-//   - Publishing (relayed gas): up to the plan's publishPerDay (free 100, pro 1,000), and that by default on Base
+//   - Publishing (relayed gas): up to the free tier's publishes (src/tiers.js) a day, and that by default on Base
 //     Sepolia: the personal app takes only <owner>/me, so a named app is what /api/publish relays through for the repos it
-//     follows. On Base mainnet, and publishView anywhere, only on a paid plan: that's real gas.
+//     follows. On Base mainnet, and publishView anywhere, not open yet: that's real gas.
 //   - A named app on Base Sepolia also follows <owner>/<its short name>: the repo its agent card is bound in
 //     (worker/cards.js), which it relays itself. That repo needn't exist yet.
 //   - prices: { "GET /search": "$0.001", "POST /mcp/*": "$0.01", … } (westmarch's x402 routes). Buyers pay USDC on
@@ -23,25 +23,25 @@
 //     0xSplits split (worker/splits.js): the owner's share and Fangorn's fee, on chain.
 //     A raw `x402` is refused: payTo is ours to set.
 //   - Names starting `u-` are personal apps (worker/gateway.js), made by /api/publish, not here. They're free.
-//   - Every other app is billed by use against its owner's balance (worker/billing.js). Removing one takes its last bill
-//     first (ctx.billNow).
+//   - The tiers (src/tiers.js): free.views apps besides the personal one are free. Past them, where payments are on
+//     (ctx.metered), up to payg.views in all: those run on their owner's balance, billed by use (worker/billing.js: an
+//     owner's oldest free.views apps are the free ones). Taking one away takes its last bill first (ctx.billNow).
 //   - A new app gets an agent card in Fangorn's registry (worker/cards.js, ctx.bindCard). The app is made either way: a
 //     card that didn't bind comes back as `cardError`, and POST …/card tries again. A private app gets none: its name and
 //     description aren't for the registry.
 //   - private: true (at creation only): westmarch seals what's published through it and serves only its owner, with
-//     their own Fangorn token (worker/index.js /api/grant takes one for any app they own). No prices, no publishView.
+//     their own Fangorn token (worker/index.js /api/grant takes one for any app they own). No publishView. With prices
+//     it sells its reads: the owner still reads free, and anyone else gets a priced route, opened, once they've paid.
 //   - `me` is everyone's private data, read through their personal app: a named app never follows it. A rule for a
 //     publisher's everything (<publisher>/*) goes to the pool as a pattern that skips it (POOL_ALL), and reads back as is.
 
 import { appOf, deployedName, followKind } from '../src/deploy.js';
-import { PLANS } from './meter.js';
-import { MIN_BALANCE } from './billing.js';
+import { limits } from './meter.js';
+import { tiers } from '../src/tiers.js';
+import { freeOf } from './billing.js';
 
-export const PER_OWNER = 3; // named apps per person, besides their personal one
-export const FREE_TIER_APPS = 1; // the same, on the free tier (worker/index.js BILLING)
-// Free is the personal app. Every other app runs on its owner's prepaid balance and is billed by use (worker/billing.js):
-// making one, or resuming one paused for want of balance, needs at least MIN_BALANCE. ctx.freeApps (the free tier, where
-// no payments are taken: perOwner FREE_TIER_APPS) skips the balance check.
+/** How many named apps one owner may have (`most`), and how many of those are free (src/tiers.js). */
+export const viewLimits = (metered) => ({ free: tiers().free.views, most: metered ? Math.max(tiers().free.views, tiers().payg.views) : tiers().free.views });
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const PERSONAL_REPO = 'me';
@@ -74,22 +74,24 @@ function shortOf(name, network) {
 }
 
 /**
- * ctx: { pool (worker/pool.js), plan (address → 'free' | 'pro'), balance (address → USD), billNow? ((owner, name) → a
+ * ctx: { pool (worker/pool.js), balance (address → USD), billNow? ((owner, name) → a
  * last bill before removing), payToFor (address → { payTo }) (worker/splits.js), x402: { network, facilitator },
- * chain? ({ headOf }: follows must have commits), perOwner?, freeApps?, site? (this site's origin), bindCard? ((app's
+ * chain? ({ headOf }: follows must have commits), metered? (payments are on: apps past the free ones), site? (this site's origin), bindCard? ((app's
  * status) → { repo, url, txHash } | null: its agent card, signed by the caller) }
  */
 export function apps(ctx) {
   const { pool } = ctx;
-  const most = ctx.perOwner ?? PER_OWNER;
+  const namedOf = async (owner) => (await pool.list(owner)).filter((a) => !a.name.startsWith('u-') && a.runtime !== 'dedicated');
+  /** Throws unless `owner` has the balance a paid app takes. */
   const funded = async (owner, doing) => {
-    if (ctx.freeApps) return;
-    const balance = await ctx.balance(owner);
-    if (balance < MIN_BALANCE) {
-      throw Object.assign(fail(403, `${doing} runs on your balance (your personal app is the free one): top up at least $${MIN_BALANCE}. You have $${Math.max(0, balance).toFixed(2)}`),
-        { body: { topUp: true, balance, min: MIN_BALANCE } });
+    const balance = await ctx.balance(owner), min = tiers().payg.minBalance;
+    if (balance < min) {
+      throw Object.assign(fail(403, `${doing} past the free ${tiers().free.views === 1 ? 'one' : tiers().free.views} runs on your balance: top up at least $${min}. You have $${Math.max(0, balance).toFixed(2)}`),
+        { body: { topUp: true, balance, min } });
     }
   };
+  /** Whether `name` is one of `owner`'s paid apps: not among their first free.views (in the pool's order: worker/billing.js freeOf). */
+  const paid = async (owner, name) => Boolean(ctx.metered) && !freeOf(await namedOf(owner)).has(name);
   const view = (s) => {
     const name = s.name, url = s.hostname ? `https://${s.hostname}` : `${ctx.site ?? 'https://fangorn.network'}/apps/${name}`;
     const config = { ...(s.config ?? {}), paused: s.paused };
@@ -97,7 +99,7 @@ export function apps(ctx) {
     return { ...s, deployed: name, url, mcp: `${url}/mcp`, personal: name.startsWith('u-'), private: Boolean(config.private), config };
   };
 
-  /** A config from the request, checked against the plan; prices become x402 with the owner's split. */
+  /** A config from the request, checked against the free tier; prices become x402 with the owner's split. */
   async function configOf(owner, short, input, { name, network } = {}) {
     if (input.x402 !== undefined) throw fail(400, 'set prices, not x402: Fangorn sets where payments go (your split)');
     if (input.private != null && typeof input.private !== 'boolean') throw fail(400, 'private: true or false');
@@ -106,19 +108,18 @@ export function apps(ctx) {
       throw fail(400, `follow: "${PERSONAL_REPO}" is private data, read through its owner's personal app: pick other repos`);
     }
     if (input.private) {
-      if (input.prices) throw fail(400, "a private app can't charge for reads: only you read it");
       if (input.publishView) throw fail(400, "a private app doesn't publish a view: it would be decrypted");
       config.private = true;
     }
-    const plan = await ctx.plan(owner), limits = PLANS[plan];
+    const max = limits().publishesPerMonth;
     const cardRepo = config.network === 'baseSepolia' && !short.startsWith('u-') ? `${owner.toLowerCase()}/${short}` : null;
     if (cardRepo) {
-      if (input.publishPerDay == null) config.publishPerDay = limits.publishPerDay;
+      if (input.publishPerDay == null) config.publishPerDay = max;
       if (!config.follow.includes(cardRepo) && !config.follow.includes(`${owner.toLowerCase()}/*`)) config.follow = [...config.follow, cardRepo];
     }
-    if ((config.publishPerDay ?? 0) > limits.publishPerDay) throw fail(403, `publishPerDay: up to ${limits.publishPerDay} on the ${plan} plan`);
-    if (plan === 'free' && config.network === 'base' && config.publishPerDay) throw fail(403, 'publishing through an app on Base mainnet spends real gas: not open yet');
-    if (plan === 'free' && config.publishView) throw fail(403, 'publishView spends gas on every new root: not open yet');
+    if ((config.publishPerDay ?? 0) > max) throw fail(403, `publishPerDay: up to ${max}`);
+    if (config.network === 'base' && config.publishPerDay) throw fail(403, 'publishing through an app on Base mainnet spends real gas: not open yet');
+    if (config.publishView) throw fail(403, 'publishView spends gas on every new root: not open yet');
     // A single named repo must exist already (a typo would index nothing). Rules (a publisher's everything, a name
     // from anyone, a prefix) are for repos that don't exist yet too: those are taken as given.
     if (ctx.chain) for (const f of config.follow) {
@@ -148,13 +149,13 @@ export function apps(ctx) {
   };
   const named = async (owner, isNew) => {
     if (!isNew) return;
-    await funded(owner, 'An app');
-    const all = (await pool.list(owner)).filter((a) => !a.name.startsWith('u-') && a.runtime !== 'dedicated');
+    const all = await namedOf(owner), { free, most } = viewLimits(ctx.metered);
     if (all.length >= most) {
-      throw fail(409, ctx.freeApps
-        ? `the free tier has ${most === 1 ? 'one app' : `${most} apps`} besides your personal one: remove ${all.length === 1 ? 'yours' : 'one'} first`
-        : `you have ${most} apps already, the most for now: remove one first`);
+      throw fail(409, ctx.metered
+        ? `you have ${most} views already, the most for now: take one away first`
+        : `the free tier has ${free === 1 ? 'one view' : `${free} views`} besides your private one: take ${all.length === 1 ? 'yours' : 'one'} away first`);
     }
+    if (all.length >= free) await funded(owner, 'A view');
   };
 
   return {
@@ -206,16 +207,19 @@ export function apps(ctx) {
         s = await pool.put(name, config, owner);
       }
       if ('paused' in input && Boolean(input.paused) !== s.paused) {
-        if (!input.paused && !name.startsWith('u-')) await funded(owner, 'Resuming an app');
+        if (!input.paused && await paid(owner, name)) await funded(owner, 'Resuming a view');
         s = await pool.action(name, input.paused ? 'pause' : 'resume', owner);
       }
       return view(s);
     },
 
     async remove(owner, name) {
-      await mine(owner, name);
+      const s = await mine(owner, name);
       if (name.startsWith('u-')) throw fail(400, 'your personal app stays: pause it instead');
       await ctx.billNow?.(owner, name);
+      // Its card off the registry first: it's unbound through the app, which is gone after. A card that won't unbind
+      // doesn't keep the app: it only stays listed until its repo's next commit.
+      if (ctx.unbindCard) await ctx.unbindCard(s).catch((e) => console.error(e.message));
       return pool.remove(name, owner);
     },
     async action(owner, name, action) {
@@ -228,7 +232,7 @@ export function apps(ctx) {
         if (!card) throw fail(400, `${name} gets no agent card: only named apps on Base Sepolia do`);
         return { card };
       }
-      if (action === 'resume' && !name.startsWith('u-')) await funded(owner, 'Resuming an app');
+      if (action === 'resume' && await paid(owner, name)) await funded(owner, 'Resuming a view');
       return view(await pool.action(name, action, owner));
     },
   };

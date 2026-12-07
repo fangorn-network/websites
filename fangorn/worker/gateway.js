@@ -1,6 +1,9 @@
 // POST /api/publish: one Fangorn token publishes into the caller's own repos, wherever they're hosted.
 //
-//   { app?, repo?, record | records | commits, file?, pin? }      Authorization: Bearer fgn_g_…    [PAYMENT-SIGNATURE]
+//   { app?, repo?, record | records | commits, file?, pin?, deletes?, replace? }      Authorization: Bearer fgn_g_…    [PAYMENT-SIGNATURE]
+//
+// Deleting is a publish too: `deletes: [id, …]` takes records out of a repo, `replace: true` everything the commit
+// doesn't put (alone: the repo emptied). Beside `records` or in their place; in `commits`, per commit.
 //
 // The publish itself is the app's (westmarch's worker/publisher.js: commit, sign on the person's wallet, upload through
 // the storage worker to Pinata, relay with the app's gas, read back). This only decides where it goes and who pays:
@@ -9,15 +12,17 @@
 //   2. Where: the apps that follow every repo in the call and publish (the pool's /_pool/routes, pooled or dedicated).
 //      `app` picks one; else their personal app if it takes them, else the first pooled, else the first dedicated. None:
 //      into `me`, their personal app (u-<address>, in the pool on Base Sepolia), made on first use; into any other repo,
-//      a 404 saying to make an app that follows it. The personal app is the free one, so it follows <address>/me only:
-//      a repo with an app of its own is indexed (and relayed) by that app, on its owner's balance (worker/billing.js).
-//   3. Metered (worker/meter.js): within the plan, it goes; past it, it's paid for on its own over x402 (402 until the
-//      payment comes). (/api/plan's prepaid Pro still works but isn't offered.)
+//      a 404 saying to make an app that follows it. The personal app is the free, private one: it follows <address>/me
+//      and the private repos its owner made in it (addPrivateRepo: up to the tier's privateRepos), nothing else.
+//      A repo with an app of its own is indexed (and relayed) by that app.
+//   3. Metered (worker/meter.js): within the free tier, it goes; past it, it's paid for on its own over x402 (402 until
+//      the payment comes).
 //   4. Forwarded with a derived grant (one app, these repos, this many signatures, minutes): over the POOL binding to a
 //      pooled app, over HTTPS to a dedicated one. The app's answer comes back, with `via` and `usage`.
 //   5. A pooled app is asked to run now, so the record is searchable in seconds.
 
-import { usd, PLANS } from './meter.js';
+import { usd, limits } from './meter.js';
+import { tiers } from '../src/tiers.js';
 import { allows, SITE_AUD } from './grants.js';
 import { deployedName } from '../src/deploy.js';
 
@@ -30,19 +35,21 @@ export const PERSONAL_REPO = 'me';
 /** The personal app's name in the pool. It's private: what's published through it is sealed, and only its owner reads
  *  it (westmarch's `private`), so one repo is a person's own storage across every agent and app they connect. */
 export const personalName = (address, network = 'baseSepolia') => deployedName(`u-${address.slice(2, 12).toLowerCase()}`, network);
-export const personalConfig = (address, plan = 'free') => ({
-  name: `${address.toLowerCase()}'s repos`, network: 'baseSepolia', follow: [`${address.toLowerCase()}/${PERSONAL_REPO}`], publishPerDay: PLANS[plan].publishPerDay, private: true,
+export const personalConfig = (address) => ({
+  name: `${address.toLowerCase()}'s repos`, network: 'baseSepolia', follow: [`${address.toLowerCase()}/${PERSONAL_REPO}`], publishPerDay: limits().publishesPerMonth, private: true,
 });
 
 /** What a call publishes: { repos, commits (count), bytes (what storage takes, roughly) }. Westmarch checks the rest. */
 export function shapeOf(body) {
   if (!body || typeof body !== 'object') throw fail(400, 'the body is { repo, record } | { repo, records } | { commits }');
   const many = Array.isArray(body.commits);
-  const commits = many ? body.commits : [{ repo: body.repo, records: body.records ?? (body.record ? [body.record] : null) }];
+  const removes = (c) => (Array.isArray(c?.deletes) && c.deletes.length > 0) || c?.replace === true;
+  const commits = many ? body.commits.map((c) => ({ ...c, records: c?.records ?? (removes(c) ? [] : null) }))
+    : [{ repo: body.repo, records: body.records ?? (body.record ? [body.record] : removes(body) ? [] : null), deletes: body.deletes, replace: body.replace }];
   if (!commits.length || commits.length > MAX_COMMITS) throw fail(400, `commits: 1 to ${MAX_COMMITS}`);
   for (const c of commits) {
     if (typeof c?.repo !== 'string' || !c.repo) throw fail(400, 'name the repo: { repo, record }');
-    if (!Array.isArray(c.records) || !c.records.length) throw fail(400, 'records: at least one { id, type, payload }');
+    if (!Array.isArray(c.records) || (!c.records.length && !removes(c))) throw fail(400, 'records: at least one { id, type, payload }, or deletes: [id]');
   }
   const file = body.file, fileBytes = typeof file?.base64 === 'string' ? Math.floor(file.base64.length * 3 / 4) : file?.json !== undefined ? JSON.stringify(file.json).length : 0;
   const bytes = fileBytes + JSON.stringify(commits.map((c) => c.records)).length;
@@ -69,34 +76,71 @@ async function routeFor({ pool }, address, repos, wanted) {
   return both.find((r) => r.name === personal) ?? both.find((r) => r.runtime === 'pool') ?? both[0] ?? null;
 }
 
+const REPO = /^[a-z0-9][a-z0-9._-]{1,62}$/;
+/** The private repos a personal app's follow rules name, `me` first: plain <owner>/<repo> rules only. */
+export function privateReposOf(config, address) {
+  const prefix = `${address.toLowerCase()}/`;
+  const names = (config?.follow ?? []).filter((f) => f.startsWith(prefix) && REPO.test(f.slice(prefix.length))).map((f) => f.slice(prefix.length));
+  return [PERSONAL_REPO, ...new Set(names.filter((n) => n !== PERSONAL_REPO))];
+}
+
 /**
- * The caller's personal app, made if it isn't there: { name, created, paused }. The account page calls this at sign-in.
- * One made before the personal app followed only `me` (<address>/*) is moved to `me` here, and one made before it was
- * private is made private (records already in `me` stay as they were published: public).
+ * The caller's personal app, made if it isn't there: { name, created, paused, repos }. The account page calls this at
+ * sign-in. One made before the personal app followed only its owner's private repos (<address>/*) is moved to them
+ * here, and one made before it was private is made private (records already in `me` stay as they were published: public).
  */
-export async function ensurePersonal({ pool }, address, plan = 'free') {
-  const name = personalName(address), owner = address.toLowerCase(), config = personalConfig(address, plan);
+export async function ensurePersonal({ pool }, address) {
+  const name = personalName(address), owner = address.toLowerCase(), config = personalConfig(address);
   const had = await pool.get(name, owner);
+  const repos = privateReposOf(had?.config, address), follow = repos.map((r) => `${owner}/${r}`);
   if (!had) await pool.put(name, config, owner, { hostname: false });
-  else if (JSON.stringify(had.config?.follow) !== JSON.stringify(config.follow) || had.config?.private !== true) {
+  else if (JSON.stringify(had.config?.follow) !== JSON.stringify(follow) || had.config?.private !== true) {
     const { publishView: _view, ...kept } = had.config ?? {}; // a private app publishes no view
-    await pool.put(name, { ...kept, follow: config.follow, private: true }, owner);
+    await pool.put(name, { ...kept, follow, private: true }, owner);
   }
-  return { name, created: !had, paused: Boolean(had?.paused) };
+  return { name, created: !had, paused: Boolean(had?.paused), repos };
+}
+
+/**
+ * A private repo of the caller's: their personal app follows <address>/<repo> too, so what's published into it is sealed
+ * and read only by them. It's on chain from its first publish. → the app's private repos. Up to the tier's privateRepos.
+ */
+export async function addPrivateRepo({ pool }, address, repo) {
+  if (typeof repo !== 'string' || !REPO.test(repo)) throw fail(400, 'name: 2 to 63 characters: lowercase letters, numbers, dots, dashes, underscores');
+  const { name, repos } = await ensurePersonal({ pool }, address), owner = address.toLowerCase();
+  if (repos.includes(repo)) return repos;
+  const most = tiers().free.privateRepos;
+  if (repos.length - 1 >= most) throw fail(409, `you have ${most} private repos besides "${PERSONAL_REPO}", the most for now: remove one first`);
+  // A repo a view of theirs already relays stays that view's: it would be sealed here, and served there as noise.
+  const taken = (await pool.routes(address, repo)).find((r) => r.name !== name);
+  if (taken) throw fail(409, `"${repo}" is already served by your view ${taken.name}: pick another name`);
+  const had = await pool.get(name, owner), next = [...repos, repo];
+  await pool.put(name, { ...had.config, follow: next.map((r) => `${owner}/${r}`) }, owner);
+  return next;
+}
+
+/** Stops the personal app following a private repo (never `me`). Its records stay on chain, sealed. → the repos left. */
+export async function removePrivateRepo({ pool }, address, repo) {
+  if (repo === PERSONAL_REPO) throw fail(400, `"${PERSONAL_REPO}" stays: it's your private data`);
+  const { name, repos } = await ensurePersonal({ pool }, address), owner = address.toLowerCase();
+  if (!repos.includes(repo)) throw fail(404, `you have no private repo called "${repo}"`);
+  const had = await pool.get(name, owner), next = repos.filter((r) => r !== repo);
+  await pool.put(name, { ...had.config, follow: next.map((r) => `${owner}/${r}`) }, owner);
+  return next;
 }
 
 /** No app takes these repos: into `me`, the personal app (made if need be); anything else needs an app of its own. */
-async function fallback(ctx, address, repos, plan) {
+async function fallback(ctx, address, repos) {
   const other = repos.filter((r) => r !== PERSONAL_REPO);
   if (other.length) {
-    throw fail(404, `none of your apps publishes into ${other.join(', ')}. Your free app takes "${PERSONAL_REPO}"; for any other repo, make an app that follows it (${ctx.site ?? 'https://fangorn.network'}/#/account)`, { body: { needsApp: other } });
+    throw fail(404, `none of your apps publishes into ${other.join(', ')}. Your free app takes "${PERSONAL_REPO}"; for another private repo, make one (${ctx.site ?? 'https://fangorn.network'}/#/account, or an agent's create_repo); for a public one, make an app that follows it (an agent's create_app). Then publish: a new repo starts there`, { body: { needsApp: other } });
   }
-  return personalApp(ctx, address, plan);
+  return personalApp(ctx, address);
 }
 
 /** The personal app as a publish route. Paused counts as there: unpause it from the account page. */
-async function personalApp(ctx, address, plan) {
-  const { name, created, paused } = await ensurePersonal(ctx, address, plan);
+async function personalApp(ctx, address) {
+  const { name, created, paused } = await ensurePersonal(ctx, address);
   if (paused) throw fail(409, `your personal app ${name} is paused: resume it to publish`);
   return { name, runtime: 'pool', created };
 }
@@ -106,7 +150,7 @@ async function personalApp(ctx, address, plan) {
  * (for dedicated apps), x402 (worker/x402.js priced(), or null), waitUntil?, site? (this site's origin) }.
  * `token`: a Fangorn token, or { kind: 'global', address, wallet, user } for a signed-in session.
  * `req`: the incoming request (its payment header, for x402). `unmetered`: Fangorn's own publishes for the person (an
- * app's agent card, worker/cards.js), which don't count against their plan. → Response
+ * app's agent card, worker/cards.js), which don't count against their free tier. → Response
  */
 export async function publish(ctx, token, body, req, { unmetered = false } = {}) {
   // `token` is a bearer, or a global grant the caller already resolved (the account page's signed-in session).
@@ -121,8 +165,7 @@ export async function publish(ctx, token, body, req, { unmetered = false } = {})
   if (others.length && !allows(g, 'publish')) throw fail(403, `this token publishes only into "${PERSONAL_REPO}": connect an agent with a token that can do "Everything" at ${site}/#/account to publish into ${others.join(', ')}`);
   if (!others.length && !allows(g, 'me') && !allows(g, 'publish')) throw fail(403, `this token can't publish into "${PERSONAL_REPO}"`);
   const address = g.address, meter = ctx.meter(address);
-  const plan = (await meter.state()).plan;
-  const route = (await routeFor(ctx, address, shape.repos, body.app)) ?? (await fallback(ctx, address, shape.repos, plan));
+  const route = (await routeFor(ctx, address, shape.repos, body.app)) ?? (await fallback(ctx, address, shape.repos));
 
   const { app: _app, payment: _payment, ...forwarded } = body;
   const forward = async () => {
@@ -148,21 +191,22 @@ export async function publish(ctx, token, body, req, { unmetered = false } = {})
     if (!res.ok) { await meter.release(shape); return withVia(res, { via }); }
     await meter.landed();
     poke();
-    return withVia(res, { via, usage: { plan: held.plan, paid: false } });
+    return withVia(res, { via, usage: { paid: false } });
   }
 
-  // Past the plan: this publish, paid on its own.
+  // Past the free tier: this publish, paid on its own.
   const account = `${site}/#/account`;
-  if (!ctx.x402) throw fail(402, `this month's free publishes are used: more next month`, { body: { account } });
+  const why = held.over === 'storage' ? 'your free storage is full' : "this month's free publishes are used";
+  if (!ctx.x402) throw fail(402, held.over === 'storage' ? `${why}: that's the free tier's limit for now` : `${why}: more next month`, { body: { account, over: held.over } });
   const price = usd(held.due);
   const res = await ctx.x402.charge(req, price, forward, { body });
-  if (res.status === 402) return withVia(res, { error: `this month's free publishes are used: this one costs ${price} (USDC, x402)`, price, account });
+  if (res.status === 402) return withVia(res, { error: `${why}: this one costs ${price} (USDC, x402)`, price, account, over: held.over });
   if (res.ok) {
     const receipt = receiptOf(res);
     await meter.paid({ commits: shape.commits, bytes: shape.bytes, usd: held.due, tx: receipt?.transaction ?? null, network: receipt?.network ?? null });
     poke();
   }
-  return withVia(res, { via, usage: { plan: held.plan, paid: res.ok ? price : false } });
+  return withVia(res, { via, usage: { paid: res.ok ? price : false } });
 }
 
 /**

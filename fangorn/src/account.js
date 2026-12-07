@@ -321,8 +321,10 @@ const base64Of = (blob) => new Promise((resolve, reject) => {
   r.readAsDataURL(blob);
 });
 
-/** A publish past the free allowance, with no way to pay given. `price`: what that one call costs ("$0.01"). */
+/** A publish past the free tier, with no way to pay given. `over`: 'publishes' | 'storage'; `price`: what that one call costs ("$0.01"), where payments are on. */
 export class PlanUsedError extends Error {}
+/** What to tell someone at the free tier's limit (worker/meter.js reserve's `over`). */
+export const limitMessage = (over) => (over === 'storage' ? 'Your free storage is full.' : 'This month’s free publishes are used up. They start again next month.');
 
 /**
  * Publish `records` into `repo` (made if new) through fangorn.network's relay (/api/publish, worker/gateway.js), as
@@ -340,8 +342,8 @@ export async function relayPublish(getAccessToken, { repo, records }, onStep = (
   const send = async (body) => {
     let res = await post(body);
     if (res.status === 402) {
-      const { price } = await res.clone().json().catch(() => ({}));
-      if (!pay) throw Object.assign(new PlanUsedError(`This month's free publishes are used up. Each publish past them costs ${price ?? 'a little'} in USDC.`), { price });
+      const { price, over } = await res.clone().json().catch(() => ({}));
+      if (!pay) throw Object.assign(new PlanUsedError(limitMessage(over)), { price, over });
       const headers = await pay(res, price);
       if (!headers) throw new Error('Cancelled.');
       res = await post(body, headers);

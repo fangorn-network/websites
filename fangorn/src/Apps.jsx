@@ -128,7 +128,7 @@ function Earnings({ price, setPrice, rates, disabled }) {
   const [calls, setCalls] = useState(300);
   const fee = (rates?.feeBps ?? 0) / 10_000;
   const month = calls * 30, gross = month * price;
-  const serving = rates ? (rates.per1kSearches * month) / 1000 : null;
+  const serving = rates?.metered ? (rates.per1kSearches * month) / 1000 : null; // only where views are billed
   return (
     <div className={styles.earnings}>
       <label className={styles.sliderRow}>
@@ -167,7 +167,7 @@ export function AccessField({ price, onChange, rates, disabled, id = 'access' })
       <div className={styles.fieldLabel}>Access</div>
       <label className={styles.checkRow}>
         <input type="radio" name={id} checked={!paid} onChange={() => onChange(null)} disabled={disabled} />
-        <span>Public <span className={styles.controlNote}>· anyone can search it and use its MCP server, free</span></span>
+        <span>Free <span className={styles.controlNote}>· anyone can search it and use its MCP server</span></span>
       </label>
       <label className={styles.checkRow}>
         <input type="radio" name={id} checked={paid} onChange={() => onChange(last)} disabled={disabled} />
@@ -185,7 +185,7 @@ export function AccessField({ price, onChange, rates, disabled, id = 'access' })
         <p className={styles.controlNote}>
           Paid{testnet ? ' in test USDC on Base Sepolia' : ' on Base'}{fee
             ? ' into a split contract that sends you your share and Fangorn its fee'
-            : ' straight to your wallet, with no fee taken'}; Fangorn never holds your earnings. Your records stay public on Fangorn: what’s sold is this app’s search.
+            : ' straight to your wallet, with no fee taken'}; Fangorn never holds your earnings. Your records stay public on Fangorn: what’s sold is this view’s search.
         </p>
       </>}
     </div>
@@ -346,6 +346,33 @@ function RuleBuilder({ onAdd, taken, disabled }) {
   );
 }
 
+/** A repo of yours that doesn't exist yet: on chain it starts with its first publish, into the view that follows it. */
+function NewRepo({ wallet, taken, disabled, onAdd }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState(null);
+  function add(e) {
+    e?.preventDefault();
+    const name = text.trim().toLowerCase();
+    if (!name) return;
+    if (name === 'me') { setError('“me” is your private data. Pick another name.'); return; }
+    if (!REPO_NAME.test(name)) { setError('2 to 63 characters: lowercase letters, numbers, dots, dashes, underscores.'); return; }
+    const rule = followOf(wallet, name);
+    if (taken.has(rule)) { setError('Already in this view.'); return; }
+    onAdd(rule, name);
+    setText(''); setError(null);
+  }
+  return (
+    <>
+      <div className={styles.inlineValue}>
+        <input className={styles.input} value={text} placeholder="New repo, e.g. recipes" disabled={disabled} aria-label="New repo name"
+          onChange={(e) => { setText(e.target.value); setError(null); }} onKeyDown={(e) => { if (e.key === 'Enter') add(e); }} />
+        <button className={styles.ghostBtnSm} type="button" onClick={add} disabled={disabled || !text.trim()}>New repo</button>
+      </div>
+      {error && <p className={styles.formError} role="alert">{error}</p>}
+    </>
+  );
+}
+
 /**
  * New view: a name, who sees it, and what it shows. Everything else (a description for agents, other people's repos) is
  * under Advanced. `repos`: your own ([{ repo }], not `me`); `extra`: a rule to start with (from a repo's page) and how to
@@ -355,24 +382,27 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [isPrivate, setPrivate] = useState(!extra); // someone else's repo is public anyway: a public view by default
+  const [price, setPrice] = useState(null); // USD a call, for a public view; null: free
   const everything = followOf(wallet, '*');
   // What it shows: your everything by default (now and later, never your private data), else the repo it was opened with.
   const [picked, setPicked] = useState(() => new Set(extra ? [extra.entry] : [everything]));
   const [state, setState] = useState({ busy: false, error: null, topUp: false });
   const [made, setMade] = useState(null);
+  const [fresh, setFresh] = useState(() => new Set()); // repos made here: rules for repos that don't exist yet
   const rates = useRates();
   const follow = [...picked];
   const toggle = (entry) => setPicked((s) => { const n = new Set(s); if (n.has(entry)) n.delete(entry); else n.add(entry); return n; });
   const mineShown = [{ entry: everything, label: 'Everything you publish', note: 'now and later' }, ...repos.map((r) => ({ entry: followOf(wallet, r.repo), label: r.repo }))];
   const ruled = follow.filter((e) => !mineShown.some((o) => o.entry === e));
-  const ready = slug(name).length >= 2 && follow.length > 0 && !state.busy;
+  const charged = isPrivate ? null : price;
+  const ready = slug(name).length >= 2 && follow.length > 0 && !priceError(charged) && !state.busy;
 
   async function go(e) {
     e?.preventDefault();
     if (!ready) return;
     setState({ busy: true, error: null, topUp: false });
     try {
-      const app = await create({ name, follow, description, private: isPrivate });
+      const app = await create({ name, follow, description, private: isPrivate, price: charged });
       setMade(app);
       setState({ busy: false, error: null, topUp: false });
       onCreated?.(app);
@@ -432,11 +462,15 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
           {ruled.map((r) => (
             <label key={r} className={styles.checkRow}>
               <input type="checkbox" checked onChange={() => toggle(r)} disabled={state.busy} />
-              <span>{r === extra?.entry && extra.label ? extra.label : describeFollow(r, wallet)}</span>
+              <span>{r === extra?.entry && extra.label ? extra.label : describeFollow(r, wallet)}
+                {fresh.has(r) && <span className={styles.controlNote}> · new, there once you or an agent publish into it</span>}</span>
             </label>
           ))}
+          <NewRepo wallet={wallet} taken={picked} disabled={state.busy}
+            onAdd={(rule) => { setPicked((s) => new Set(s).add(rule)); setFresh((s) => new Set(s).add(rule)); }} />
           <p className={styles.controlNote}>Your private data isn’t included. It stays in your own view.</p>
         </div>
+        {!isPrivate && <AccessField price={price} onChange={setPrice} rates={rates} disabled={state.busy} id="new-view-access" />}
         <details className={`${styles.field} ${styles.more}`}>
           <summary>Advanced</summary>
           <div className={styles.field}>

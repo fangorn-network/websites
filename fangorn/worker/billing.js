@@ -1,16 +1,18 @@
-// Paying for apps by use. Free is one app: the personal one (u-<address>, worker/gateway.js). Every other app runs
-// on its owner's balance, prepaid in USDC (POST /api/balance, x402), and is charged for what it actually used, so
-// Fangorn doesn't pay for anyone's infrastructure.
+// Paying for apps by use. Free is the personal app (u-<address>, worker/gateway.js) and each owner's first
+// free.views other apps (src/tiers.js). Every app past those runs on its owner's balance, prepaid in USDC (POST
+// /api/balance, x402), and is charged for what it actually used.
 //
 // What an app used comes from the pool: each app's status carries `usage`, running totals measured where Cloudflare
 // bills (westmarch src/pool/app.js): requests, alarm runs, wall-clock ms, texts embedded by Workers AI, SQLite rows
 // read and written, and the database's size. Every BILL_EVERY the site's cron (worker/index.js scheduled) asks the pool
 // for every app, and each owner's Meter charges the change since it last looked, at Cloudflare's list prices × MARKUP.
 // Storage is charged for the time since the last look, at its current size. At $0 or less the app is paused; it
-// resumes once the balance is topped up past MIN_BALANCE.
+// resumes once the balance is topped up past the tier's minBalance.
 //
 // Not counted yet: paid RPC (apps read the chain from a public RPC today, at no cost), and gas for relayed publishes
 // through an app (those are metered per publisher at /api/publish). Both go here when they cost something.
+
+import { TIERS, tiers } from '../src/tiers.js';
 
 // Cloudflare list prices (USD), as if the account's included allowances were used up.
 export const UNIT = {
@@ -23,11 +25,19 @@ export const UNIT = {
   gbMonth: 0.20,                      //   … stored, per GB-month
 };
 export const DO_GB = 0.128;
-export const MARKUP = 3;              // BILLING_MARKUP overrides
-export const MIN_BALANCE = 1;         // USD: to make an app, or resume one paused for want of balance
+export const MARKUP = TIERS.payg.viewMarkup; // the default: the tiers in force (src/tiers.js) and BILLING_MARKUP override it
 export const TOP_UPS = [5, 20, 50];   // USD, what the page offers; /api/balance takes MIN_TOP_UP..MAX_TOP_UP
 export const MIN_TOP_UP = 1;
 export const MAX_TOP_UP = 500;
+
+/**
+ * Which of one owner's named apps are free: the first `n` (the tier's free.views), oldest first by when each was made
+ * (its usage's `since`), then by name. → a Set of names. worker/apps.js asks the same thing before it wants a balance.
+ */
+export function freeOf(apps, n = tiers().free.views) {
+  const made = (a) => String(a.usage?.since ?? '');
+  return new Set([...apps].sort((a, b) => made(a).localeCompare(made(b)) || a.name.localeCompare(b.name)).slice(0, n).map((a) => a.name));
+}
 
 const COUNTERS = ['requests', 'runs', 'embeds', 'rowsRead', 'rowsWritten', 'requestMs', 'runMs'];
 const MONTH_MS = 30 * 86_400_000;
@@ -69,13 +79,15 @@ export function ratesOf(markup = MARKUP, { runMs = 400, records = 10_000 } = {})
 
 /**
  * One billing pass. ctx: { pool (worker/pool.js), meterOf(address) → Meter stub, markup?, log? }.
- * Every pooled app with an owner, except personal ones, is charged; an app whose owner is at $0 or less is paused.
- * → [{ name, owner, charge, balance, paused? }]
+ * Every pooled app with an owner is charged, except personal ones and each owner's free ones (freeOf); an app whose
+ * owner is at $0 or less is paused. → [{ name, owner, charge, balance, paused? }]
  */
 export async function billAll(ctx) {
-  const apps = (await ctx.pool.list()).filter((a) => a.owner && a.runtime !== 'dedicated' && !a.name.startsWith('u-') && a.usage);
+  const named = (await ctx.pool.list()).filter((a) => a.owner && a.runtime !== 'dedicated' && !a.name.startsWith('u-'));
+  const byOwner = Map.groupBy(named, (a) => a.owner.toLowerCase());
+  const free = new Set([...byOwner.values()].flatMap((theirs) => [...freeOf(theirs)]));
   const out = [];
-  for (const a of apps) {
+  for (const a of named.filter((x) => x.usage && !free.has(x.name))) {
     try {
       const r = await ctx.meterOf(a.owner).billApp(a.name, a.usage, { markup: ctx.markup });
       let paused;

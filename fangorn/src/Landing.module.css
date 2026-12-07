@@ -118,7 +118,20 @@
 
 .doors, .plans { display: grid; gap: 16px; }
 .doors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.plans { grid-template-columns: minmax(0, 360px); }
+.plans { grid-template-columns: repeat(2, minmax(0, 360px)); }
+.planLines { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; color: var(--sub); }
+.estimator { max-width: calc(720px + 16px); margin-top: 16px; padding: clamp(18px, 3vw, 28px); border: 1px solid var(--line); border-radius: 20px; background: var(--s1); box-shadow: var(--shadow); }
+.estimateInputs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-block: 14px 18px; }
+.estimateInputs label { display: grid; gap: 6px; font-size: 0.8125rem; color: var(--sub); align-content: end; }
+.estimateInputs input { width: 100%; min-width: 0; font: 600 1rem var(--sans); color: var(--ink); background: var(--s2); border: 1px solid var(--line2); border-radius: 10px; padding: 9px 12px; }
+.estimateInputs input:focus { outline: none; border-color: var(--hi); }
+.estimateLines { display: grid; gap: 8px; }
+.estimateLines > div { display: flex; justify-content: space-between; gap: 16px; color: var(--sub); }
+.estimateLines dd { color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.estimateLines .estimateTotal { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line2); color: var(--ink); font: 750 1.125rem var(--display); }
+.estimator > .cardBody { margin-top: 12px; font-size: 0.875rem; }
+@media (max-width: 640px) { .estimateInputs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.planLines + .cardBody { margin-top: 12px; font-size: 0.875rem; }
 
 .door, .card {
   padding: clamp(18px, 3vw, 28px);
@@ -168,6 +181,28 @@
 }
 
 .copy:hover { border-color: var(--hi); }
+
+/* Agent setup: the supported agents as a row of marks, the chosen one's command under it. */
+.agents { max-width: 48rem; margin-bottom: 20px; }
+.agentTabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.agentTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--s1);
+  color: var(--sub);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  transition: border-color 0.15s, color 0.15s;
+}
+.agentTab:hover { border-color: var(--hi); color: var(--ink); }
+.agentTab[aria-selected="true"] { border-color: var(--hi); color: var(--ink); box-shadow: 0 2px 0 var(--hi); }
+.agentPanel { margin-top: 16px; }
+.agentPanel > p { color: var(--sub); }
+.sectionSub code { font: 0.9em var(--mono); overflow-wrap: anywhere; }
 .contact { margin-top: 24px; color: var(--sub); }
 
 @media (max-width: 640px) {

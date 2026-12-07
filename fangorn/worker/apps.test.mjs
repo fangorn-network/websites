@@ -2,7 +2,8 @@
 // /api/apps (worker/apps.js) over a pool that behaves like westmarch's: only the owner sees and changes their apps;
 // the plan caps publishing; prices become x402 paid to the owner's split; raw x402 and u- names are refused.
 import assert from 'node:assert';
-import { apps, route, routesOf, FREE_TIER_APPS } from './apps.js';
+import { apps, route, routesOf, viewLimits } from './apps.js';
+import { setTiers, TIERS } from '../src/tiers.js';
 import { poolOf } from './pool.js';
 import { fakePool } from './testing.mjs';
 
@@ -10,29 +11,30 @@ const A = '0x7699006DAD0cC3d9b898F5362E8f11e8d8C89930', ME = '0xabc0000000000000
 const a_ = A.toLowerCase(); // follow rules are stored with the publisher lowercased
 const SPLIT = '0x5911111111111111111111111111111111111111';
 const fp = fakePool({ apps: { 'taken-sepolia': { owner: YOU, config: { network: 'baseSepolia', follow: [`${A}/x`] } } } });
-const plans = { [ME]: 'free', [YOU]: 'pro' };
 const splitsAsked = [];
 const ctx = {
-  pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }), plan: async (o) => plans[o] ?? 'free',
+  pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }),
   payToFor: async (o) => { splitsAsked.push(o); return { payTo: SPLIT }; }, x402: { network: 'eip155:8453', facilitator: 'https://facilitator.payai.network' },
-  chain: { headOf: async (_n, pub, repo) => repo !== 'nothing' }, perOwner: 2,
+  chain: { headOf: async (_n, pub, repo) => repo !== 'nothing' }, metered: true,
   balance: async (o) => balances[o] ?? 0, billNow: async (o, n) => { billed.push(n); },
 };
 const balances = { [ME]: 10, [YOU]: 10 }, billed = [];
+// Payments on, no free views, two in all: every app here runs on a balance (the tiers: src/tiers.js).
+setTiers({ free: { views: 0 }, payg: { views: 2 } });
 const a = apps(ctx);
 
 // create: the pool name, owned by the caller, at fangorn.network/apps/<name> until it has a hostname
 const made = await a.create(ME, { name: 'kelp', network: 'baseSepolia', follow: `${A}/kelp`, title: 'Kelp surveys' });
 assert.deepEqual([made.name, made.url, made.mcp, made.personal], ['kelp-sepolia', 'https://fangorn.network/apps/kelp-sepolia', 'https://fangorn.network/apps/kelp-sepolia/mcp', false]);
 // it also follows <owner>/kelp (its agent card's repo, worker/cards.js) and relays: the personal app takes only <owner>/me
-assert.deepEqual(fp.apps['kelp-sepolia'].config, { name: 'Kelp surveys', network: 'baseSepolia', follow: [`${a_}/kelp`, `${ME}/kelp`], publishPerDay: 100 });
+assert.deepEqual(fp.apps['kelp-sepolia'].config, { name: 'Kelp surveys', network: 'baseSepolia', follow: [`${a_}/kelp`, `${ME}/kelp`], publishPerDay: 500 });
 assert.equal(fp.apps['kelp-sepolia'].owner, ME);
 
 for (const [input, status, why] of [
   [{ name: 'kelp' }, 409, /already/], [{ name: 'taken' }, 409, /already/],
   [{ name: 'void', follow: `${A}/nothing` }, 400, /no commits/],
   [{ name: 'u-mine' }, 400, /personal/], [{ name: 'Bad' }, 400, /name/],
-  [{ name: 'pub', publishPerDay: 101 }, 403, /up to 100 on the free plan/],
+  [{ name: 'pub', publishPerDay: 501 }, 403, /up to 500/],
   [{ name: 'pub', network: 'base', publishPerDay: 5 }, 403, /real gas/],
   [{ name: 'pub', publishView: 'v' }, 403, /publishView/],
   [{ name: 'raw', x402: { payTo: ME, routes: {} } }, 400, /set prices/],
@@ -65,7 +67,7 @@ await a.remove(YOU, 'mine-sepolia');
 for (const follow of [`${YOU}/me`, 'me', `${A}/me`]) {
   await assert.rejects(a.create(YOU, { name: 'peek', network: 'baseSepolia', follow: [follow] }), (e) => e.status === 400 && /private data/.test(e.message), follow);
 }
-// private: sealed by the pool, no card, no prices, fixed once made
+// private: sealed by the pool, no card, fixed once made; with prices it sells its reads
 {
   const cards = [];
   const pa = apps({ ...ctx, bindCard: async (s) => { cards.push(s.name); return { repo: 'r' }; } });
@@ -74,7 +76,10 @@ for (const follow of [`${YOU}/me`, 'me', `${A}/me`]) {
   await assert.rejects(pa.update(YOU, 'diary-sepolia', { private: false }), (e) => e.status === 400 && /stays/.test(e.message));
   assert.equal((await pa.update(YOU, 'diary-sepolia', { title: 'Diary' })).config.private, true, 'other changes keep it private');
   await pa.remove(YOU, 'diary-sepolia');
-  for (const [input, why] of [[{ prices: { 'GET /search': '$1' } }, /charge/], [{ publishView: 'v' }, /view/], [{ private: 'yes' }, /true or false/]]) {
+  const sold = await pa.create(YOU, { name: 'diary', network: 'baseSepolia', follow: [`${YOU}/diary`], private: true, prices: { 'POST /mcp/*': '$1' } });
+  assert.deepEqual([sold.private, fp.apps['diary-sepolia'].config.x402.routes, cards], [true, { 'POST /mcp/*': '$1' }, []], 'private and paid: sealed, priced, still unlisted');
+  await pa.remove(YOU, 'diary-sepolia');
+  for (const [input, why] of [[{ publishView: 'v' }, /view/], [{ private: 'yes' }, /true or false/]]) {
     await assert.rejects(pa.create(YOU, { name: 'diary', network: 'baseSepolia', follow: [`${YOU}/diary`], private: true, ...input }), (e) => e.status === 400 && why.test(e.message), JSON.stringify(input));
   }
 }
@@ -82,11 +87,11 @@ for (const follow of [`${YOU}/me`, 'me', `${A}/me`]) {
 // publishing within the plan, and prices: x402 to the owner's split on Base
 const sold = await a.create(ME, { name: 'sold', network: 'baseSepolia', follow: `${A}/kelp`, publishPerDay: 50, prices: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
 assert.deepEqual(fp.apps['sold-sepolia'].config.x402, { payTo: SPLIT, network: 'eip155:8453', facilitator: 'https://facilitator.payai.network', routes: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
-assert.deepEqual(splitsAsked, [ME]);
+assert.deepEqual(splitsAsked, [YOU, ME]); // YOU: the private app sold above
 assert.equal(sold.config.publishPerDay, 50);
-await assert.rejects(a.create(ME, { name: 'third', network: 'baseSepolia', follow: `${A}/kelp` }), /2 apps already/);
-// a pro owner may publish on mainnet
-assert.equal((await a.create(YOU, { name: 'main', network: 'base', follow: `${A}/kelp`, publishPerDay: 500 })).name, 'main');
+await assert.rejects(a.create(ME, { name: 'third', network: 'baseSepolia', follow: `${A}/kelp` }), /2 views already/);
+// publishing on mainnet isn't open to anyone yet
+await assert.rejects(a.create(YOU, { name: 'main', network: 'base', follow: `${A}/kelp`, publishPerDay: 500 }), (e) => e.status === 403 && /not open yet/.test(e.message));
 
 // list: mine only; someone else's app is a 404 to me
 assert.deepEqual((await a.list(ME)).map((x) => x.name).sort(), ['kelp-sepolia', 'sold-sepolia']);
@@ -135,11 +140,11 @@ console.log('apps ok');
 // free is the personal app: any other app needs a balance (worker/billing.js), to make or to resume
 {
   const broke = '0x3333333333333333333333333333333333333333';
-  const a2 = apps({ ...ctx, perOwner: undefined });
+  setTiers({ free: { views: 0 } });
+  const a2 = apps(ctx);
   await assert.rejects(a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 403 && e.body?.topUp === true && /top up/.test(e.message));
   balances[broke] = 0.5;
   await assert.rejects(a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.body?.topUp === true);
-  assert.equal((await apps({ ...ctx, freeApps: true }).create(broke, { name: 'tester', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'tester-sepolia');
   balances[broke] = 5;
   const made2 = await a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` });
   assert.equal(made2.name, 'freebie-sepolia');
@@ -155,15 +160,36 @@ console.log('apps ok');
   console.log('apps per plan ok');
 }
 
-// the free tier (no payments taken, BILLING unset): one app besides the personal one, no balance needed
+// the free tier alone (no payments taken, BILLING unset): free.views apps besides the personal one, no balance needed
 {
   const free = '0x4444444444444444444444444444444444444444';
-  const a3 = apps({ ...ctx, freeApps: true, perOwner: FREE_TIER_APPS, billNow: undefined });
+  setTiers({ free: { views: 1 } });
+  const a3 = apps({ ...ctx, metered: false, billNow: undefined });
   assert.equal((await a3.create(free, { name: 'onlyone', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'onlyone-sepolia');
-  await assert.rejects(a3.create(free, { name: 'second', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 409 && /free tier has one app/.test(e.message));
+  await assert.rejects(a3.create(free, { name: 'second', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 409 && /free tier has one view/.test(e.message));
   await a3.update(free, 'onlyone-sepolia', { paused: true });
   assert.equal((await a3.update(free, 'onlyone-sepolia', { paused: false })).config.paused, false);
   await a3.remove(free, 'onlyone-sepolia');
   assert.equal((await a3.create(free, { name: 'second', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'second-sepolia');
   console.log('free tier ok');
+}
+
+// both tiers (payments on): the first free.views apps are free, the next ones pay as they go, up to payg.views
+{
+  const both = '0x5555555555555555555555555555555555555555';
+  setTiers({ free: { views: 1 }, payg: { views: 2 } });
+  assert.deepEqual([viewLimits(true), viewLimits(false)], [{ free: 1, most: 2 }, { free: 1, most: 1 }]);
+  const a4 = apps(ctx);
+  assert.equal((await a4.create(both, { name: 'alpha', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'alpha-sepolia'); // no balance, no matter
+  await assert.rejects(a4.create(both, { name: 'beta', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 403 && e.body?.topUp === true && /past the free one/.test(e.message));
+  balances[both] = 5;
+  assert.equal((await a4.create(both, { name: 'beta', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'beta-sepolia');
+  await assert.rejects(a4.create(both, { name: 'toomany', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 409 && /2 views already/.test(e.message));
+  // out of balance: the free one still resumes, the paid one waits for a top-up
+  balances[both] = 0;
+  for (const n of ['alpha-sepolia', 'beta-sepolia']) await a4.update(both, n, { paused: true });
+  assert.equal((await a4.update(both, 'alpha-sepolia', { paused: false })).config.paused, false);
+  await assert.rejects(a4.update(both, 'beta-sepolia', { paused: false }), (e) => e.body?.topUp === true);
+  setTiers(TIERS);
+  console.log('tiers ok');
 }

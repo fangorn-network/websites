@@ -2,9 +2,10 @@
 // /api/publish (worker/gateway.js): a Fangorn token publishes through whichever app takes the repo, or into `me` through
 // the caller's personal app, made on first use; metered against the plan; past it, paid per publish over x402.
 import assert from 'node:assert';
-import { publish, mcpPublish, shapeOf, personalName, ensurePersonal } from './gateway.js';
+import { publish, mcpPublish, shapeOf, personalName, ensurePersonal, addPrivateRepo, removePrivateRepo, privateReposOf } from './gateway.js';
+import { setTiers } from '../src/tiers.js';
 import { grants } from './grants.js';
-import { meter, PLANS } from './meter.js';
+import { meter, limits } from './meter.js';
 import { priced } from './x402.js';
 import { poolOf } from './pool.js';
 import { kv, storage, fakePool, fakeFacilitator, payFor } from './testing.mjs';
@@ -34,6 +35,11 @@ const rec = (id) => ({ id, type: 'note', payload: { text: id } });
 assert.deepEqual(shapeOf({ repo: 'a', record: rec('1') }).repos, ['a']);
 assert.equal(shapeOf({ commits: [{ repo: 'a', records: [rec('1')] }, { repo: 'b', records: [rec('2')] }] }).commits, 2);
 assert.throws(() => shapeOf({ record: rec('1') }), /name the repo/);
+// deletes are a publish with no records: one commit each
+assert.deepEqual([shapeOf({ repo: 'a', deletes: ['1'] }).commits, shapeOf({ repo: 'a', replace: true }).repos], [1, ['a']]);
+assert.equal(shapeOf({ commits: [{ repo: 'a', deletes: ['1'] }, { repo: 'b', records: [rec('2')] }] }).commits, 2);
+assert.throws(() => shapeOf({ repo: 'a', deletes: [] }), /at least one/);
+assert.throws(() => shapeOf({ repo: 'a', replace: 'yes' }), /at least one/);
 
 // tokens: none, and an app's grant, are refused
 await assert.rejects(publish(ctx, 'fgn_nope', { repo: 'a', record: rec('1') }, post({})), (e) => e.status === 401);
@@ -50,7 +56,7 @@ assert.equal(res.status, 200, JSON.stringify(out));
 assert.deepEqual(out.via, { app: personal, runtime: 'pool', created: true });
 assert.deepEqual(fp.apps[personal].config.follow, [`${ME.toLowerCase()}/me`]);
 assert.equal(fp.apps[personal].owner, ME.toLowerCase());
-assert.equal(fp.apps[personal].config.publishPerDay, PLANS.free.publishPerDay);
+assert.equal(fp.apps[personal].config.publishPerDay, limits().publishesPerMonth);
 const sent = fp.published.at(-1);
 assert.equal(sent.app, personal);
 assert.match(sent.auth, /^Bearer fgn_d_/);           // a derived grant, not their token
@@ -94,7 +100,7 @@ assert.match(fp.published.at(-1).auth, /^Bearer fgn_d_/);
 
 // ensurePersonal: the account page's call at sign-in; idempotent
 const OTHER = '0xDeF0000000000000000000000000000000000002';
-assert.deepEqual(await ensurePersonal(ctx, OTHER), { name: personalName(OTHER), created: true, paused: false });
+assert.deepEqual(await ensurePersonal(ctx, OTHER), { name: personalName(OTHER), created: true, paused: false, repos: ['me'] });
 assert.equal((await ensurePersonal(ctx, OTHER)).created, false);
 // one made when personal apps followed everything (<address>/*) is moved to `me`, the rest of its config kept
 fp.apps[personalName(OTHER)].config = { ...fp.apps[personalName(OTHER)].config, follow: [`${OTHER.toLowerCase()}/*`], instructions: 'kept' };
@@ -107,6 +113,25 @@ fp.apps[personalName(OTHER)].config = { ...fp.apps[personalName(OTHER)].config, 
 await ensurePersonal(ctx, OTHER);
 assert.equal(fp.apps[personalName(OTHER)].config.private, true);
 
+// private repos: the personal app follows them beside `me`, up to the tier's privateRepos; publishes into one go there
+{
+  const o = OTHER.toLowerCase();
+  await assert.rejects(addPrivateRepo(ctx, OTHER, 'Bad Name'), (e) => e.status === 400);
+  assert.deepEqual(await addPrivateRepo(ctx, OTHER, 'recipes'), ['me', 'recipes']);
+  assert.deepEqual(await addPrivateRepo(ctx, OTHER, 'recipes'), ['me', 'recipes']); // again: as it was
+  assert.deepEqual(fp.apps[personalName(OTHER)].config.follow, [`${o}/me`, `${o}/recipes`]);
+  assert.deepEqual([(await ensurePersonal(ctx, OTHER)).repos, fp.apps[personalName(OTHER)].config.follow.length], [['me', 'recipes'], 2]); // sign-in keeps them
+  assert.deepEqual(privateReposOf({ follow: [`${o}/*`, `${o}/notes`, '0x1111111111111111111111111111111111111111/x'] }, OTHER), ['me', 'notes']);
+  setTiers({ free: { privateRepos: 1 } });
+  await assert.rejects(addPrivateRepo(ctx, OTHER, 'receipts'), (e) => e.status === 409 && /1 private repos/.test(e.message));
+  setTiers(null);
+  await assert.rejects(removePrivateRepo(ctx, OTHER, 'me'), (e) => e.status === 400);
+  await assert.rejects(removePrivateRepo(ctx, OTHER, 'nope'), (e) => e.status === 404);
+  assert.deepEqual(await removePrivateRepo(ctx, OTHER, 'recipes'), ['me']);
+  // a repo one of their views already relays isn't taken over
+  await assert.rejects(addPrivateRepo(ctx, ME, 'watchroom'), (e) => e.status === 409 && /already served/.test(e.message));
+}
+
 // a failed forward gives the reservation back
 const used = (await meterOf(ME).state()).used.commits;
 fp.apps[personal].config.publishPerDay = 100;
@@ -116,7 +141,7 @@ assert.equal(bad.status, 422);
 assert.equal((await meterOf(ME).state()).used.commits, used);
 
 // 4. past the plan: 402 with x402 requirements; paid, it goes through and is recorded
-await meterOf(ME).reserve({ commits: PLANS.free.commits - used, bytes: 0 });
+await meterOf(ME).reserve({ commits: limits().publishesPerMonth - (await meterOf(ME).state()).used.commits, bytes: 0 });
 ({ res, out } = await call({ repo: 'me', record: rec('p1') }));
 assert.equal(res.status, 402);
 assert.match(out.error, /free publishes are used/);
@@ -127,7 +152,7 @@ const before = fp.published.length;
 ({ res, out } = await call({ repo: 'me', record: rec('p1') }, { 'payment-signature': signature }));
 assert.equal(res.status, 200, JSON.stringify(out));
 assert.equal(fp.published.length, before + 1);
-assert.deepEqual(out.usage, { plan: 'free', paid: '$0.01' });
+assert.deepEqual(out.usage, { paid: '$0.01' });
 assert.ok(res.headers.get('payment-response'));
 const s = await meterOf(ME).state();
 assert.deepEqual([s.used.paid.commits, s.used.paid.usd], [1, 0.01]);
@@ -147,7 +172,7 @@ assert.equal(fac.settled.length, 1);
 }
 
 // the free tier (no x402): past the allowance, a plain 402, and nothing to pay
-await assert.rejects(publish({ ...ctx, x402: null }, token, { repo: 'me', record: rec('r') }, post({})), (e) => e.status === 402 && /next month/.test(e.message));
+await assert.rejects(publish({ ...ctx, x402: null }, token, { repo: 'me', record: rec('r') }, post({})), (e) => e.status === 402 && /more next month/.test(e.message));
 // an app's /mcp with a Fangorn token: `publish` goes through the gateway, pinned to that app; anything else is the app's
 {
   const fresh = { ...ctx, meter: () => meter(storage()) };
