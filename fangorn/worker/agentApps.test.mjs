@@ -6,14 +6,16 @@ import { runAppTool, pricesOf, APP_TOOLS, PAID_ROUTES } from './agentApps.js';
 import { apps } from './apps.js';
 import { poolOf } from './pool.js';
 import { fakePool } from './testing.mjs';
+import { setTiers } from '../src/tiers.js';
 
 const A = '0x7699006DAD0cC3d9b898F5362E8f11e8d8C89930', ME = '0xabc0000000000000000000000000000000000001', YOU = '0x2222222222222222222222222222222222222222';
 const fp = fakePool({ apps: { 'yours-sepolia': { owner: YOU, config: { network: 'baseSepolia', follow: [`${A}/x`] } } } });
 const ctx = {
-  pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }), plan: async () => 'free',
+  pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }),
   payToFor: async (o) => ({ payTo: o }), x402: { network: 'eip155:84532', facilitator: 'https://facilitator.payai.network' },
-  chain: { headOf: async () => true }, freeApps: true, perOwner: 1, balance: async () => 0,
+  chain: { headOf: async () => true }, balance: async () => 0, // the free tier alone: no payments
 };
+setTiers({ free: { views: 1 } });
 const a = apps(ctx);
 const run = (tool, args, owner = ME) => runAppTool(a, owner, tool, args);
 const status = (s, why) => (e) => e.status === s && (!why || why.test(e.message));

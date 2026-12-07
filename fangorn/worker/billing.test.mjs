@@ -2,7 +2,8 @@
 // Apps besides the personal one, billed by use (worker/billing.js): the change in the pool's usage totals since the
 // last look, at Cloudflare's prices × the markup, from the owner's balance; at $0 the app is paused.
 import assert from 'node:assert';
-import { billOf, costOf, ratesOf, billAll, UNIT, DO_GB, MARKUP } from './billing.js';
+import { billOf, costOf, ratesOf, billAll, freeOf, UNIT, DO_GB, MARKUP } from './billing.js';
+import { setTiers } from '../src/tiers.js';
 import { meter } from './meter.js';
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -69,10 +70,22 @@ console.log('billing meter ok');
     action: async (name, action, owner) => { actions.push([name, action, owner]); },
   };
   await meterOf(OWNER).topUp({ usd: 0.00001 });
+  setTiers({ free: { views: 0 } }); // no free views: every named app is billed
   const out = await billAll({ pool, meterOf });
   assert.deepEqual(out.map((o) => o.name), ['kelp-sepolia']);
   assert.ok(out[0].balance <= 0 && out[0].paused);
   assert.deepEqual(actions, [['kelp-sepolia', 'pause', OWNER]]);
   assert.deepEqual((await meterOf(OWNER).state()).stopped, ['kelp-sepolia']);
+  // with free views (the tier's free.views), an owner's oldest apps aren't billed: only the ones past them
+  setTiers({ free: { views: 1 } });
+  const two = [
+    { name: 'newer-sepolia', owner: OWNER, runtime: 'pool', usage: { ...usage({ runs: 100 }), since: '2026-12-02T00:00:00.000Z' } },
+    { name: 'older-sepolia', owner: OWNER, runtime: 'pool', usage: usage({ runs: 100 }) },
+    { name: 'u-abc0000000-sepolia', owner: OWNER, runtime: 'pool', usage: usage({ runs: 1e6 }) },
+  ];
+  assert.deepEqual([...freeOf(two.slice(0, 2))], ['older-sepolia']);
+  await meterOf(OWNER).topUp({ usd: 5 });
+  assert.deepEqual((await billAll({ pool: { ...pool, list: async () => two }, meterOf })).map((o) => o.name), ['newer-sepolia']);
+  setTiers(null);
   console.log('billing pass ok');
 }

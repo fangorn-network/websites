@@ -60,6 +60,9 @@ for (const k of ['0', '51', '2.5', 'x']) assert.throws(() => appPathOf('/api/me/
 assert.equal(appPathOf('/api/me/file/a1b2', '', ME), `/file/${ME.toLowerCase()}/me/a1b2`);
 assert.equal(appPathOf('/api/me/file/a1b2', '?inline=1', ME), `/file/${ME.toLowerCase()}/me/a1b2?inline=1`);
 assert.equal(appPathOf('/api/me/file/a1b2', '?inline=yes', ME), `/file/${ME.toLowerCase()}/me/a1b2`);
+// another private repo of theirs, by name; nothing that could leave their own repos
+assert.equal(appPathOf('/api/me/file/a1b2', '?repo=recipes&inline=1', ME), `/file/${ME.toLowerCase()}/recipes/a1b2?inline=1`);
+for (const repo of ['..', 'a%2Fb', 'A']) assert.throws(() => appPathOf('/api/me/file/a1b2', `?repo=${repo}`, ME), (e) => e.status === 400, repo);
 // An id is one path segment, escaped again: it can't climb out of me, even once the URL is normalized.
 const climb = appPathOf('/api/me/file/..%2F..%2Fx', '', ME);
 assert.equal(climb, `/file/${ME.toLowerCase()}/me/..%2F..%2Fx`);
@@ -136,7 +139,10 @@ assert.equal(appPathOf('/api/me/app', '', ME), null);
 }
 
 // ── MCP my_search / my_get ──────────────────────────────────────────────────
-assert.deepEqual(personalCall(ME, 'get', { id: 'k1', publisher: '0xother', repo: 'x' }).params, { name: 'get', arguments: { publisher: ME.toLowerCase(), repo: 'me', id: 'k1' } });
+// get is pinned to the caller's own address: `me`, or another private repo of theirs by name
+assert.deepEqual(personalCall(ME, 'get', { id: 'k1', publisher: '0xother' }).params, { name: 'get', arguments: { publisher: ME.toLowerCase(), repo: 'me', id: 'k1' } });
+assert.deepEqual(personalCall(ME, 'get', { id: 'k1', publisher: '0xother', repo: 'recipes' }).params.arguments, { publisher: ME.toLowerCase(), repo: 'recipes', id: 'k1' });
+for (const repo of ['x', '../me', '0xother/me', 7]) assert.throws(() => personalCall(ME, 'get', { id: 'k1', repo }), (e) => e.status === 400, String(repo));
 assert.deepEqual(personalCall(ME, 'search', { query: 'q', k: 2 }).params, { name: 'search', arguments: { query: 'q', k: 2 } });
 assert.throws(() => personalCall(ME, 'publish', {}), (e) => e.status === 400);
 

@@ -60,9 +60,20 @@ export function cardFor(s, { site, network }) {
     additionalInterfaces: [{ url: `${url}/mcp`, transport: 'MCP' }],
     defaultInputModes: ['text/plain'],
     defaultOutputModes: ['application/json'],
+    // The MCP tools the pool serves this app (westmarch src/indexer/mcp.js baseTools): an agent reads the card as the
+    // full list, so a tool missing here goes unused.
     skills: [
+      ...(s.config.index === 'repos' ? [] : [
+        { id: 'gist', name: 'Gist', description: `What this app holds, at a glance: its records clustered by meaning, biggest first, with each cluster's distinguishing terms and exemplar records. Start here. The gist tool at ${url}/mcp (an MCP tool, not a web page; always free).`, tags },
+      ]),
       { id: 'search', name: 'Search', description: `Search ${about} by meaning: GET ${url}/search?q=, or the search tool at ${url}/mcp.`, tags },
+      ...(s.config.index === 'repos' ? [] : [
+        { id: 'repos', name: 'Repos', description: `Every repo in the index, with its publisher and record count: the repos tool at ${url}/mcp.`, tags },
+      ]),
       { id: 'get', name: 'Get a record', description: `One record by publisher, repo and id, with its file: the get tool at ${url}/mcp.`, tags },
+      ...(s.config.publishPerDay ? [
+        { id: 'publish', name: 'Publish', description: `Publish a record into your own repo, signed by your wallet: the publish tool at ${url}/mcp, with this app's grant from fangorn.network as the bearer.`, tags },
+      ] : []),
     ],
     capabilities: {
       extensions: [{
@@ -85,4 +96,19 @@ export async function bindCard(s, { site, publish }) {
   const out = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(`binding ${s.name}'s agent card: ${out.error ?? res.status}`), { status: res.status });
   return { repo, url, txHash: out.txHash ?? null };
+}
+
+/**
+ * Unbinds app `s`'s card, before the app is removed: a `@card` record with no url in its card repo. That moves the
+ * repo's head, so the registry reads the card again, finds none, and lists the repo without it (westmarch
+ * src/search/repos.js cardOf). Otherwise it keeps the card it read, pointing at an app that's gone. The publish goes
+ * through the app itself, so this must run while it still exists. → { repo, txHash } or null when it had no card.
+ */
+export async function unbindCard(s, { publish }) {
+  if (s?.config?.network !== 'baseSepolia' || s.name.startsWith('u-') || s.config.private) return null;
+  const repo = cardRepoOf(s.name);
+  const res = await publish({ app: s.name, repo, record: { id: CARD_RECORD, type: 'card', payload: {} } });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(`unbinding ${s.name}'s agent card: ${out.error ?? res.status}`), { status: res.status });
+  return { repo, txHash: out.txHash ?? null };
 }

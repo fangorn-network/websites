@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { useAuth } from './authContext';
 import { ensureSigner } from './signer';
-import { useApi, LOCAL } from './Apps';
+import { useApi } from './Apps';
+import { CLIENTS, Mark, SITE, SITE_MCP } from './clients';
 import { Cmd } from './Cmd';
 import styles from './Home.module.css';
 
@@ -10,17 +11,10 @@ import styles from './Home.module.css';
 // agent never breaks the first. Every token works on the site's MCP server (worker/mcp.js: my_search, my_get, publish,
 // create_app…) and on your private view's own MCP. "Everything" is the agent preset (me, publish, apps); "Your data" is me.
 
-// The site's MCP server: a local run's Worker (scripts/local.mjs, :8787); a plain dev server, the deployed one.
-export const SITE = LOCAL ? 'http://localhost:8787'
-  : /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'https://fangorn.network' : location.origin;
-export const SITE_MCP = `${SITE}/mcp`;
+export { SITE, SITE_MCP };
 
-export const CLIENTS = [
-  ['claude', 'Claude Code', (t) => `claude mcp add --transport http fangorn ${SITE_MCP} \\\n  --header "Authorization: Bearer ${t}"`],
-  ['codex', 'Codex', (t) => `export FANGORN_TOKEN=${t}\ncodex mcp add fangorn --url ${SITE_MCP} --bearer-token-env-var FANGORN_TOKEN`],
-  ['cursor', 'Cursor', (t) => JSON.stringify({ mcpServers: { fangorn: { url: SITE_MCP, headers: { Authorization: `Bearer ${t}` } } } }, null, 2)],
-  ['other', 'Other', (t) => `Server   ${SITE_MCP}\nHeader   Authorization: Bearer ${t}`],
-];
+// Every harness that can send a bearer (src/clients.jsx), as the dialog's choices.
+const TOKEN_CLIENTS = CLIENTS.filter((c) => c.token !== false);
 
 export const ACCESS = [
   ['agent', 'Everything', 'Read and add to your data, and make and change views'],
@@ -45,11 +39,13 @@ function useTokens() {
   return { tokens, error, refresh };
 }
 
-function Choices({ items, value, onChange, label }) {
+function Choices({ value, onChange, label }) {
   return (
     <div className={styles.agentChoices} role="group" aria-label={label}>
-      {items.map(([k, text]) => (
-        <button key={k} type="button" className={styles.ghostBtnSm} aria-pressed={value === k} onClick={() => onChange(k)}>{text}</button>
+      {TOKEN_CLIENTS.map((c) => (
+        <button key={c.key} type="button" className={styles.ghostBtnSm} aria-pressed={value === c.key} onClick={() => onChange(c.key)}>
+          <Mark name={c.mark} size={14} />{c.name}
+        </button>
       ))}
     </div>
   );
@@ -58,17 +54,17 @@ function Choices({ items, value, onChange, label }) {
 function ConnectDialog({ onClose, onMade }) {
   const { signers } = useAuth();
   const api = useApi();
-  const [client, setClient] = useState('claude');
+  const [client, setClient] = useState('claude-code');
   const [name, setName] = useState('Claude Code');
   const [named, setNamed] = useState(false); // typed a name of their own: picking a client no longer renames it
   const [preset, setPreset] = useState('agent');
   const [made, setMade] = useState(null); // the token, once
   const [state, setState] = useState({ busy: false, error: null });
-  const [, label, block] = CLIENTS.find(([k]) => k === client);
+  const chosen = TOKEN_CLIENTS.find((c) => c.key === client);
 
   function pick(k) {
     setClient(k);
-    if (!named) setName(k === 'other' ? '' : CLIENTS.find(([c]) => c === k)[1]);
+    if (!named) setName(k === 'other' ? '' : TOKEN_CLIENTS.find((c) => c.key === k).name);
   }
   async function make() {
     setState({ busy: true, error: null });
@@ -83,7 +79,7 @@ function ConnectDialog({ onClose, onMade }) {
 
   return (
     <Modal open onClose={onClose} title="New token">
-      <Choices items={CLIENTS} value={client} onChange={made ? () => {} : pick} label="Agent" />
+      <Choices value={client} onChange={made ? () => {} : pick} label="Agent" />
       {!made ? <>
         <label className={styles.field}>
           <span className={styles.fieldLabel}>Name</span>
@@ -103,8 +99,8 @@ function ConnectDialog({ onClose, onMade }) {
           <button className={styles.primaryBtn} type="button" onClick={make} disabled={state.busy || !name.trim()}>{state.busy ? 'Making…' : 'Make token'}</button>
         </div>
       </> : <>
-        <p className={styles.colText}>{client === 'cursor' ? 'Add this to your MCP settings' : client === 'other' ? 'Add this server to your agent' : `Run this where you use ${label}`}. The token is shown once.</p>
-        <Cmd text={block(made)} label="Copy" />
+        <p className={styles.colText}>{chosen.how} The token is shown once.</p>
+        <Cmd text={chosen.block(SITE_MCP, made)} label="Copy" />
         <p className={styles.controlNote}>Then ask it: “find my dentist appointment in Fangorn”, “save this to Fangorn”{preset === 'agent' ? ', “make a view where people can search my recipes”' : ''}.</p>
         <div className={styles.btnRow}><button className={styles.primaryBtn} type="button" onClick={onClose}>Done</button></div>
       </>}
@@ -143,7 +139,7 @@ export function Tokens({ tick = 0, onNew }) {
       <p className={styles.controlNote}>One per agent or script. A token works on <code>{SITE_MCP}</code> and on your private view.</p>
       {error && <p className={styles.formError} role="alert">{error}</p>}
       {tokens === null && !error && <p className={styles.pending} role="status">Loading…</p>}
-      {tokens?.length === 0 && <p className={styles.colText}>No tokens yet. Make one for Claude, Codex, Cursor or any MCP client.</p>}
+      {tokens?.length === 0 && <p className={styles.colText}>No tokens yet. Make one for Claude Code, Codex, Cursor or any MCP client.</p>}
       {tokens?.length > 0 && (
         <ul className={styles.tokenList}>
           {tokens.map((t) => (

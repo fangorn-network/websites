@@ -1,81 +1,56 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from './Modal';
+import { CopyButton } from './CopyButton';
+import { Fields } from './RepoPage';
+import { DataTable, matching, dataHref } from './PublicRepos';
 import { formatBytes } from './format';
-import { useMine, useAdd, usePreview, download, titleOf, isFile, canPreview } from './me';
+import { useAuth } from './authContext';
+import { DEFAULT_NET, NETWORKS } from './fangorn';
+import { useApi, localHeaders, REPO_NAME } from './Apps';
+import { readRepoPage, readFiles, relayPublish, repoHref, repoLink, limitMessage } from './account';
+import { useMine, usePreview, recordsOf, save, titleOf, isFile, canPreview } from './me';
+import { zip, safeName, distinct } from './zip';
 import styles from './Home.module.css';
 
-// Your stuff: search first, everything you've added below it as tiles. Drop files anywhere on the page (or pick them) to
-// add them; they're private (src/me.js, worker/mine.js). No repos, apps or ids: just your things.
+// Your data, as a file explorer you drill into: your repos as a list of folders, then the open one's records, full width.
+//   private repos   `me` and the ones you make here: sealed in your personal app, read through it (src/me.js)
+//   public repos    everything else you publish: read from the chain and IPFS, as anyone sees them (src/account.js)
+// Make a repo, add files to the open one (drop them anywhere), open a record, download it or the whole repo (a zip),
+// delete records, empty a repo. The search on top is by meaning, over your private data.
+// The open repo is in the address: #/account (the list of repos), #/account/data/<net>/<repo>.
 
-/** ponytail: the first SHOWN tiles; search reaches the rest. */
-const SHOWN = 120;
-/** After an upload, look again this often until the index has it (it runs about once a minute). */
+const PERSONAL = 'me';
+/** After a change, look again this often until the index has it (it runs about once a minute). */
 const RECHECK_MS = 8000;
 const RECHECK_FOR_MS = 3 * 60_000;
 
-const kindOf = (r) => (isFile(r) ? (r.payload.mime || 'file').split('/').pop() : r.type);
-const textOf = (r) => (typeof r.payload?.text === 'string' ? r.payload.text : null);
+const isUrl = (v) => typeof v === 'string' && /^https?:\/\//.test(v);
+const kindOf = (mime, type) => (typeof mime === 'string' && mime ? mime.split('/').pop() : type ?? 'record');
+const isImage = (mime) => typeof mime === 'string' && /^image\/(png|jpeg|gif|webp|avif)$/.test(mime);
 
-function Tile({ record, file, onOpen }) {
-  const url = usePreview(record, file);
-  const text = textOf(record);
-  return (
-    <li>
-      <button type="button" className={styles.tile} onClick={() => onOpen(record)}>
-        <span className={styles.tileFace}>
-          {canPreview(record)
-            ? (url ? <img src={url} alt="" /> : <span className={styles.skeleton} />)
-            : text ? <span className={styles.tileText}>{text}</span> : <span className={styles.tileKind}>{kindOf(record)}</span>}
-        </span>
-        <span className={styles.tileName}>{titleOf(record)}</span>
-      </button>
-    </li>
-  );
+/** A private record (worker/mine.js's Row) as the explorer lists it. */
+const privateItem = (r) => ({ id: r.id, repo: r.repo ?? PERSONAL, title: titleOf(r), kind: kindOf(isFile(r) && (r.payload.mime || 'file'), r.type), size: r.payload?.size, file: isFile(r), type: r.type, payload: r.payload ?? {}, raw: r });
+/** A public record (src/account.js toListing). Its file is at `fields.file` (a link) or `fields.src` (a CID at the gateway). */
+function publicItem(l, repo, net) {
+  const f = l.fields, url = isUrl(f.file) ? f.file : typeof f.src === 'string' && f.src ? `${NETWORKS[net].ipfsGateway}/ipfs/${f.src}` : null;
+  return { id: l.id, repo, title: l.title, kind: kindOf(f.mime, l.type), size: f.size, file: Boolean(url), url, type: l.type, payload: f };
 }
 
-function PendingTile({ title }) {
-  return (
-    <li>
-      <div className={`${styles.tile} ${styles.tilePending}`} role="status">
-        <span className={styles.tileFace}><span className={styles.tileKind}>adding…</span></span>
-        <span className={styles.tileName}>{title}</span>
-      </div>
-    </li>
-  );
-}
-
-/** The fields worth showing someone: not the storage pointer, not what the title and preview already say. */
-const detailsOf = (payload = {}) => Object.entries(payload).filter(([k, v]) => !['src', 'title', 'name', 'text', 'mime', 'size'].includes(k) && v != null && typeof v !== 'object');
-
-function Panel({ record, file, onClose }) {
-  const url = usePreview(record, file);
-  const [state, setState] = useState({ busy: false, error: null });
-  async function save() {
-    setState({ busy: true, error: null });
-    try { await download(record, file); setState({ busy: false, error: null }); }
-    catch (e) { setState({ busy: false, error: e.message }); }
-  }
-  const text = record && textOf(record);
-  return (
-    <Modal open={Boolean(record)} onClose={onClose} title={record ? titleOf(record) : ''} side>
-      {record && <>
-        {canPreview(record) && (url ? <img className={styles.preview} src={url} alt={titleOf(record)} /> : <div className={`${styles.preview} ${styles.skeleton}`} />)}
-        {text && <p className={styles.noteText}>{text}</p>}
-        {isFile(record) && (
-          <div className={styles.btnRow}>
-            <button className={styles.primaryBtn} type="button" onClick={save} disabled={state.busy}>{state.busy ? 'Downloading…' : 'Download'}</button>
-            <span className={styles.controlNote}>{[record.payload.mime, typeof record.payload.size === 'number' && formatBytes(record.payload.size)].filter(Boolean).join(' · ')}</span>
-          </div>
-        )}
-        {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
-        {detailsOf(record.payload).length > 0 && (
-          <dl className={styles.facts}>
-            {detailsOf(record.payload).map(([k, v]) => <div key={k}><dt className={styles.fieldLabel}>{k}</dt><dd>{String(v)}</dd></div>)}
-          </dl>
-        )}
-      </>}
-    </Modal>
-  );
+/** One of your public repos' records, read from the chain: { records (undefined loading, null failed), refresh }. */
+function usePublicRecords(address, repo) {
+  const [state, setState] = useState({ key: null, records: undefined });
+  const [tick, setTick] = useState(0);
+  const name = repo?.repo, net = repo?.net, key = name ? `${net}/${name}@${repo.head ?? ''}#${tick}` : null;
+  useEffect(() => {
+    if (!name) return undefined;
+    let cancelled = false;
+    readRepoPage(address, name, net).then(
+      (p) => { if (!cancelled) setState({ key, records: p.records.map((l) => publicItem(l, name, net)) }); },
+      (err) => { console.warn(`Reading ${name} failed:`, err); if (!cancelled) setState({ key, records: null }); },
+    );
+    return () => { cancelled = true; };
+  }, [address, name, net, key]);
+  return { records: state.key === key ? state.records : undefined, refresh: useCallback(() => setTick((n) => n + 1), []) };
 }
 
 /** Files dropped anywhere on the page: `onFiles(files)`. → whether something is being dragged over it. */
@@ -108,72 +83,358 @@ function useDropAnywhere(onFiles) {
   return over;
 }
 
-export function MyData() {
-  const { records, error, search, file, refresh } = useMine();
-  const [watching, setWatching] = useState(0); // until when to keep looking for new uploads
-  const { add, adding, settle, error: addError } = useAdd(useCallback(() => setWatching(Date.now() + RECHECK_FOR_MS), []));
-  const over = useDropAnywhere(add);
+/** The fields worth showing someone: not the storage pointer, not what the title and preview already say. */
+const detailsOf = (payload = {}) => Object.entries(payload).filter(([k, v]) => !['src', 'title', 'name', 'text', 'mime', 'size', 'file'].includes(k) && v != null && typeof v !== 'object');
+
+/** A record, opened: its preview, its download, its fields, and deleting it. `bytes(item)` → its file as a Blob. */
+function Panel({ item, folder, address, file, bytes, onClose, onDelete }) {
+  const preview = usePreview(item?.raw, file); // private images come through the session, as Blobs
+  const [state, setState] = useState({ busy: null, error: null, asking: false });
+  useEffect(() => { setState({ busy: null, error: null, asking: false }); }, [item?.id]);
+  async function run(what, fn) {
+    setState({ busy: what, error: null, asking: false });
+    try { await fn(); setState({ busy: null, error: null, asking: false }); }
+    catch (e) { setState({ busy: null, error: e.message, asking: false }); }
+  }
+  const text = item && typeof item.payload.text === 'string' ? item.payload.text : null;
+  const shown = item && (folder.private ? (canPreview(item.raw) ? preview : null) : isImage(item.payload.mime) ? item.url : null);
+  return (
+    <Modal open={Boolean(item)} onClose={onClose} title={item?.title ?? ''} side>
+      {item && <>
+        {(shown || (folder.private && canPreview(item.raw))) && (shown ? <img className={styles.preview} src={shown} alt={item.title} /> : <div className={`${styles.preview} ${styles.skeleton}`} />)}
+        {text && <p className={styles.noteText}>{text}</p>}
+        {item.file && (
+          <div className={styles.btnRow}>
+            <button className={styles.primaryBtn} type="button" disabled={Boolean(state.busy)} onClick={() => run('download', async () => save(await bytes(item), item.title))}>
+              {state.busy === 'download' ? 'Downloading…' : 'Download'}
+            </button>
+            <span className={styles.controlNote}>{[item.payload.mime, typeof item.size === 'number' && formatBytes(item.size)].filter(Boolean).join(' · ')}</span>
+          </div>
+        )}
+        {folder.private
+          ? detailsOf(item.payload).length > 0 && (
+            <dl className={styles.facts}>
+              {detailsOf(item.payload).map(([k, v]) => <div key={k}><dt className={styles.fieldLabel}>{k}</dt><dd>{String(v)}</dd></div>)}
+            </dl>
+          )
+          : <Fields fields={item.payload} />}
+        {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
+        <div className={`${styles.btnRow} ${styles.drawerFoot}`}>
+          {!state.asking
+            ? <button className={styles.ghostBtnSm} type="button" disabled={Boolean(state.busy)} onClick={() => setState((s) => ({ ...s, asking: true }))}>{state.busy === 'delete' ? 'Deleting…' : 'Delete'}</button>
+            : <>
+              <span className={styles.controlNote}>Delete {item.title}?{folder.private ? '' : ' Copies someone already has stay with them.'}</span>
+              <button className={styles.dangerBtnSm} type="button" onClick={() => run('delete', async () => { await onDelete(item); onClose(); })}>Delete</button>
+              <button className={styles.ghostBtnSm} type="button" onClick={() => setState((s) => ({ ...s, asking: false }))}>Cancel</button>
+            </>}
+          {!folder.private && <a className={styles.resLink} href={repoHref(address, folder.name, folder.net)}>Its public page</a>}
+        </div>
+      </>}
+    </Modal>
+  );
+}
+
+/** New repo: a name, and who sees it. Private goes in your personal app; public gets a view of its own to serve it. */
+function NewRepo({ me, taken, wallet, onClose, onMade }) {
+  const api = useApi();
+  const [name, setName] = useState('');
+  const [isPrivate, setPrivate] = useState(true);
+  const [state, setState] = useState({ busy: false, error: null });
+  const tier = me?.tier, privateUsed = Math.max(0, (me?.repos?.length ?? 1) - 1);
+  async function make(e) {
+    e.preventDefault();
+    const repo = name.trim().toLowerCase();
+    if (repo === PERSONAL || taken.has(repo)) { setState({ busy: false, error: 'You already have a repo with that name.' }); return; }
+    if (!REPO_NAME.test(repo)) { setState({ busy: false, error: '2 to 63 characters: lowercase letters, numbers, dots, dashes, underscores.' }); return; }
+    if (!isPrivate && !/^[a-z0-9-]+$/.test(repo)) { setState({ busy: false, error: 'A public repo’s name is also its link: lowercase letters, numbers and dashes.' }); return; }
+    setState({ busy: true, error: null });
+    try {
+      if (isPrivate) await api('POST', '/api/me/repos', { name: repo });
+      // A public repo is served by a view named after it, which follows it and relays what's published into it.
+      else await api('POST', '/api/apps', { name: repo, title: repo, network: DEFAULT_NET, follow: [`${wallet.toLowerCase()}/${repo}`] });
+      onMade(repo, isPrivate);
+    } catch (err) { setState({ busy: false, error: err.message }); }
+  }
+  return (
+    <Modal open onClose={onClose} title="New repo">
+      <form onSubmit={make}>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>Name</span>
+          <input className={styles.input} value={name} autoFocus maxLength={63} placeholder="recipes" onChange={(e) => { setName(e.target.value); setState({ busy: false, error: null }); }} />
+        </label>
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>Who sees it</span>
+          <label className={styles.checkRow}>
+            <input type="radio" name="visibility" checked={isPrivate} onChange={() => setPrivate(true)} />
+            <span>Private<span className={styles.controlNote}> · only you and your agents{tier ? ` · ${privateUsed} of ${tier.privateRepos} used` : ''}</span></span>
+          </label>
+          <label className={styles.checkRow}>
+            <input type="radio" name="visibility" checked={!isPrivate} onChange={() => setPrivate(false)} />
+            <span>Public<span className={styles.controlNote}> · anyone can read it; it gets a view to serve it{tier ? ` · ${tier.views} of ${tier.most} views used` : ''}</span></span>
+          </label>
+        </div>
+        {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
+        <div className={styles.btnRow}>
+          <button className={styles.primaryBtn} type="submit" disabled={state.busy || !name.trim()}>{state.busy ? 'Making…' : 'Make repo'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * `me`: GET /api/me (its `repos`: your private repos; its `tier`). `publisher`: usePublisher's { repos, error, refresh }.
+ * `selected`: the repo named in the address, or null for the list of repos. `onChanged()`: something about the account changed.
+ */
+export function MyData({ wallet, me, publisher, selected, onChanged }) {
+  const api = useApi();
+  const { getAccessToken } = useAuth();
+  const mine = useMine();
   const picker = useRef(null);
+  const [made, setMade] = useState([]); // repos made here, until the account (private) or the chain (public) lists them: [{ name, private }]
+  const [gone, setGone] = useState(() => new Set()); // deleted here, until the index drops them: `<repo>/<id>`
+  const [adding, setAdding] = useState([]); // on their way: [{ id, title, repo }]
+  const [watching, setWatching] = useState(0); // until when to keep looking for a change to land
+  const [notice, setNotice] = useState(null); // an error from adding, deleting or downloading
+  const [busy, setBusy] = useState(null); // 'zip' | 'empty' | 'remove', with `step` text while it runs
+  const [asking, setAsking] = useState(null); // 'empty' | 'remove': waiting for a yes
+  const [newRepo, setNewRepo] = useState(false);
+  const [open, setOpen] = useState(null);
+  const [filter, setFilter] = useState('');
   const [q, setQ] = useState('');
   const [found, setFound] = useState(null); // { q, hits } | { q, error }
-  const [open, setOpen] = useState(null);
 
-  // New uploads show once the index has them: look again until it does.
+  // The folders: private ones first (`me` on top), then what the chain lists that isn't one of them.
+  const chain = publisher.repos;
+  const privateNames = [...new Set([...(me?.repos?.length ? me.repos : [PERSONAL]), ...made.filter((m) => m.private).map((m) => m.name)])];
+  const folders = useMemo(() => {
+    const listed = chain ?? [];
+    const onChain = (name) => listed.find((r) => r.repo === name);
+    return [
+      ...privateNames.map((name) => ({ name, private: true, net: DEFAULT_NET, chain: onChain(name) })),
+      ...listed.filter((r) => !privateNames.includes(r.repo)).map((r) => ({ name: r.repo, private: false, net: r.net, chain: r })),
+      ...made.filter((m) => !m.private && !onChain(m.name)).map((m) => ({ name: m.name, private: false, net: DEFAULT_NET, chain: null })),
+    ];
+  }, [privateNames.join('/'), chain, made]); // eslint-disable-line react-hooks/exhaustive-deps
+  const name = selected, folder = name == null ? null : folders.find((f) => f.name === name);
+  const target = folder ?? (name == null ? folders[0] : null); // where dropped files go: the open repo, or `me` from the list
+
+  const pub = usePublicRecords(wallet, folder && !folder.private && folder.chain ? folder.chain : null);
+  const privateRows = useMemo(() => mine.records?.map(privateItem), [mine.records]);
+  const rows = !folder ? undefined
+    : folder.private ? privateRows?.filter((r) => r.repo === name)
+    : folder.chain ? pub.records : [];
+  const visible = rows?.filter((r) => !gone.has(`${r.repo}/${r.id}`));
+  const pending = adding.filter((a) => a.repo === name);
+  const countOf = (f) => (f.private && privateRows ? privateRows.filter((r) => r.repo === f.name && !gone.has(`${r.repo}/${r.id}`)).length + adding.filter((a) => a.repo === f.name).length : null);
+  const shortDate = (at) => (at ? new Date(at * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+
+  // A change lands once the index has it: look again until it does.
+  const settling = adding.length > 0 || gone.size > 0;
   useEffect(() => {
-    if (!adding.length || Date.now() > watching) return undefined;
-    const t = setTimeout(refresh, RECHECK_MS);
+    if (!settling || Date.now() > watching) return undefined;
+    const t = setTimeout(mine.refresh, RECHECK_MS);
     return () => clearTimeout(t);
-  }, [adding.length, watching, records, refresh]);
-  useEffect(() => { if (records) settle(new Set(records.map((r) => r.id))); }, [records, settle]);
+  }, [settling, watching, mine.records, mine.refresh]);
+  useEffect(() => {
+    if (!mine.records) return;
+    const have = new Set(mine.records.map((r) => `${r.repo ?? PERSONAL}/${r.id}`));
+    setAdding((a) => (a.some((x) => have.has(`${x.repo}/${x.id}`)) ? a.filter((x) => !have.has(`${x.repo}/${x.id}`)) : a));
+    setGone((g) => { const keep = [...g].filter((k) => have.has(k)); return keep.length === g.size ? g : new Set(keep); });
+  }, [mine.records]);
+  useEffect(() => { setFilter(''); setAsking(null); setNotice(null); }, [name]);
+
+  const watch = () => setWatching(Date.now() + RECHECK_FOR_MS);
+  /** A change to a repo that isn't an upload: a publish that deletes (worker/gateway.js). */
+  const change = useCallback(async (body) => {
+    const out = await api('POST', '/api/publish', body);
+    if (out?.paymentRequired) throw new Error(limitMessage((await out.res.json().catch(() => ({}))).over));
+    return out;
+  }, [api]);
+  const friendly = (e) => (/none of your apps publishes/.test(e.message) ? 'No view of yours serves this repo, so it can’t be changed from here. Make a view that follows it (Views), or publish with the CLI.' : e.message);
+
+  const add = useCallback(async (files) => {
+    const folder = target;
+    if (!folder) return;
+    setNotice(null);
+    let records;
+    try { records = folder.private ? recordsOf(files) : (await readFiles([...files])).records; } catch (e) { setNotice(e.message); return; }
+    if (!records.length) return;
+    // A private repo's uploads show as rows of their own until the index has them; a public one's, as one.
+    const batch = folder.private ? records.map((r) => ({ id: r.id, title: r.payload.title, repo: folder.name }))
+      : [{ id: `batch-${Date.now()}`, title: records.length === 1 ? (records[0].payload?.title ?? records[0].id) : `${records.length.toLocaleString()} records`, repo: folder.name }];
+    setAdding((a) => [...a, ...batch]);
+    const done = () => setAdding((a) => a.filter((x) => !batch.some((b) => b.id === x.id)));
+    try {
+      await relayPublish(getAccessToken, { repo: folder.name, records }, () => {}, localHeaders(wallet));
+      if (folder.private) watch();
+      else { done(); publisher.refresh(); pub.refresh(); }
+      onChanged?.();
+    } catch (e) { done(); setNotice(friendly(e)); }
+  }, [target, getAccessToken, wallet, publisher, pub, onChanged]); // eslint-disable-line react-hooks/exhaustive-deps
+  const over = useDropAnywhere(add);
+
+  /** An item's file, as a Blob. */
+  const bytes = useCallback(async (item) => {
+    if (item.raw) return mine.file(item.id, false, item.repo); // a private record: through the session
+    const res = await fetch(item.url);
+    if (!res.ok) throw new Error(`Couldn’t download ${item.title}. Try again.`);
+    return res.blob();
+  }, [mine]);
+
+  async function remove(item) {
+    try { await change({ repo: item.repo, deletes: [item.id] }); } catch (e) { throw new Error(friendly(e)); }
+    setGone((g) => new Set(g).add(`${item.repo}/${item.id}`));
+    if (item.raw) watch(); else { publisher.refresh(); pub.refresh(); }
+  }
+
+  /** The whole repo as a zip: records.json (every record) and files/ (every file). */
+  async function downloadAll() {
+    setNotice(null);
+    try {
+      const files = visible.filter((r) => r.file), names = distinct(files.map((r) => safeName(r.title)));
+      const out = [{ name: 'records.json', bytes: new TextEncoder().encode(JSON.stringify(visible.map((r) => ({ id: r.id, type: r.type, payload: r.payload })), null, 2)) }];
+      for (const [i, r] of files.entries()) {
+        setBusy({ what: 'zip', step: `Downloading ${i + 1} of ${files.length}…` });
+        out.push({ name: `files/${names[i]}`, bytes: new Uint8Array(await (await bytes(r)).arrayBuffer()) });
+      }
+      save(zip(out), `${safeName(name)}.zip`);
+    } catch (e) { setNotice(e.message); }
+    setBusy(null);
+  }
+
+  /** Empties the open repo; `forget`: a private one also leaves your private repos. */
+  async function empty(forget) {
+    setAsking(null); setNotice(null);
+    setBusy({ what: forget ? 'remove' : 'empty', step: forget ? 'Removing…' : 'Emptying…' });
+    try {
+      if (visible?.length) await change({ repo: name, replace: true });
+      setGone((g) => new Set([...g, ...(visible ?? []).map((r) => `${r.repo}/${r.id}`)]));
+      if (forget) { await api('DELETE', `/api/me/repos/${encodeURIComponent(name)}`); location.hash = dataHref(); }
+      if (folder.private) watch(); else { publisher.refresh(); pub.refresh(); }
+      onChanged?.();
+    } catch (e) { setNotice(friendly(e)); }
+    setBusy(null);
+  }
 
   async function go(event) {
     event.preventDefault();
     const text = q.trim();
     if (!text) { setFound(null); return; }
     setFound({ q: text, hits: null });
-    try { setFound({ q: text, hits: await search(text) }); }
+    try { setFound({ q: text, hits: (await mine.search(text)).map(privateItem) }); }
     catch (e) { setFound({ q: text, error: e.message }); }
   }
-  const shown = found ? found.hits ?? [] : records ?? []; // while a search runs, nothing: not the old list
-  const empty = records?.length === 0 && !adding.length;
+
+  const columns = [
+    { key: 'title', label: 'Name', sort: (r) => r.title.toLowerCase(), render: (r) => <span className={styles.cellName}>{r.title}</span> },
+    ...(found ? [{ key: 'repo', label: 'Repo', hideSm: true, sort: (r) => r.repo, render: (r) => <span className={styles.cellSub}>{r.repo}</span> }] : []),
+    { key: 'kind', label: 'Type', hideSm: true, sort: (r) => r.kind, render: (r) => <span className={styles.cellSub}>{r.kind}</span> },
+    { key: 'size', label: 'Size', num: true, hideSm: true, sort: (r) => (typeof r.size === 'number' ? r.size : -1), render: (r) => (typeof r.size === 'number' ? formatBytes(r.size) : '—') },
+  ];
+  const openItem = open && (found ? found.hits : visible)?.find((r) => r.id === open.id && r.repo === open.repo);
+  const openFolder = openItem && (folders.find((f) => f.name === openItem.repo) ?? folder);
+  const working = Boolean(busy);
 
   return (
-    <section className={styles.stuff} aria-label="Your stuff">
+    <section className={styles.stuff} aria-label="Your data">
       <form className={styles.hero} onSubmit={go} role="search">
-        <input className={styles.heroInput} type="search" autoFocus placeholder={empty ? 'Add something, then search it by what it’s about' : 'Search your stuff… “receipt from May”'}
-          aria-label="Search your stuff" value={q} disabled={empty}
-          onChange={(e) => { setQ(e.target.value); if (!e.target.value) setFound(null); }} />
-        <button className={styles.ghostBtnSm} type="button" onClick={() => picker.current?.click()}>Add files</button>
-        <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = ''; }} aria-label="Add files" />
+        <input className={styles.heroInput} type="search" placeholder="Search your private data… “receipt from May”" aria-label="Search your private data"
+          value={q} onChange={(e) => { setQ(e.target.value); if (!e.target.value) setFound(null); }} />
       </form>
-      <p className={styles.heroNote}>Private: only you and the agents you connect can see it. Drop files anywhere to add them.</p>
 
-      {addError && <p className={styles.formError} role="alert">{addError}</p>}
-      {records === undefined && <p className={styles.pending} role="status">Opening your stuff…</p>}
-      {records === null && (
-        <div className={styles.accountNotice} role="status">
-          <p>Couldn’t open your stuff. {error}</p>
-          <button className={styles.ghostBtnSm} type="button" onClick={refresh}>Try again</button>
-        </div>
+      <div className={styles.files}>
+          {found ? <>
+            <div className={styles.toolbar}>
+              <h2 className={styles.h2}>“{found.q}”</h2>
+              <button type="button" className={styles.linkBtn} onClick={() => { setQ(''); setFound(null); }}>Back to {name ?? 'your data'}</button>
+            </div>
+            {found.hits === null && <p className={styles.pending} role="status">Searching…</p>}
+            {found.error && <p className={styles.formError} role="alert">{found.error}</p>}
+            {found.hits && <DataTable label={`Results for ${found.q}`} columns={columns} rows={found.hits} rowKey={(r) => `${r.repo}/${r.id}`} onOpen={setOpen} empty={`Nothing like “${found.q}” in your private data.`} />}
+          </> : name == null ? <>
+            <div className={styles.toolbar}>
+              <h2 className={styles.h2}>Your data</h2>
+              <button className={styles.primaryBtn} type="button" onClick={() => setNewRepo(true)}>New repo</button>
+            </div>
+            <p className={styles.heroNote}>Each repo holds one kind of thing. Open one to see, add to or download what’s in it.</p>
+            {notice && <p className={styles.formError} role="alert">{notice}</p>}
+            <DataTable label="Your repos" rowKey={(f) => f.name} rows={folders} onOpen={(f) => { location.hash = dataHref({ net: f.net, repo: f.name }); }}
+              columns={[
+                { key: 'name', label: 'Repo', sort: (f) => f.name, render: (f) => <span className={styles.cellName}>{f.name}</span> },
+                { key: 'kind', label: 'Who sees it', sort: (f) => Number(f.private), render: (f) => <span className={styles.cellSub}>{f.private ? 'Private' : 'Public'}</span> },
+                { key: 'count', label: 'Records', num: true, hideSm: true, render: (f) => countOf(f)?.toLocaleString() ?? '—' },
+                { key: 'updated', label: 'Updated', num: true, hideSm: true, sort: (f) => f.chain?.updated ?? 0, render: (f) => shortDate(f.chain?.updated) },
+              ]} />
+            {!chain && !publisher.error && <p className={styles.controlNote} role="status">Loading your public repos…</p>}
+            {publisher.error && <p className={styles.controlNote} role="alert">Couldn’t load your public repos. <button type="button" className={styles.linkBtn} onClick={publisher.refresh}>Try again</button></p>}
+          </> : !folder ? (
+            <p className={styles.accountNotice} role="status">{chain || publisher.error ? <>This repository isn’t in your account. <a className={styles.resLink} href={dataHref()}>Your data</a></> : 'Loading…'}</p>
+          ) : <>
+            <div className={styles.toolbar}>
+              <div className={styles.repoTitle}>
+                <h2 className={styles.h2}><a className={styles.crumb} href={dataHref()}>Your data</a><span aria-hidden="true"> / </span>{name}</h2>
+                <span className={styles.badge}>{folder.private ? 'Private' : 'Public'}</span>
+              </div>
+              <span className={styles.fileActions}>
+                {rows?.length > 8 && <input className={`${styles.input} ${styles.filter}`} type="search" placeholder="Filter" aria-label={`Filter ${name}`} value={filter} onChange={(e) => setFilter(e.target.value)} />}
+                <button className={styles.primaryBtn} type="button" disabled={working} onClick={() => picker.current?.click()}>Add files</button>
+                <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = ''; }} aria-label="Add files" />
+              </span>
+            </div>
+            <p className={styles.heroNote}>
+              {folder.private ? 'Only you and the agents you connect can see it.' : <>Anyone can read it. <a className={styles.resLink} href={repoHref(wallet, name, folder.net)}>Public page</a></>}
+              {' '}Drop files anywhere to add them.
+            </p>
+            {notice && <p className={styles.formError} role="alert">{notice}</p>}
+            {rows === undefined && <p className={styles.pending} role="status">Opening {name}…</p>}
+            {rows === null && (
+              <div className={styles.accountNotice} role="alert">
+                <p>Couldn’t open {name}. {folder.private ? mine.error : ''}</p>
+                <button className={styles.ghostBtnSm} type="button" onClick={folder.private ? mine.refresh : pub.refresh}>Try again</button>
+              </div>
+            )}
+            {pending.length > 0 && (
+              <ul className={styles.pendingFiles} aria-label="Being added">
+                {pending.map((a) => <li key={a.id} role="status"><span className={styles.cellName}>{a.title}</span><span className={styles.cellSub}>adding…</span></li>)}
+              </ul>
+            )}
+            {visible && (visible.length > 0 || !pending.length) && (
+              <DataTable label={`Records in ${name}`} columns={columns} rows={matching(visible, filter, (r) => `${r.title} ${r.kind} ${r.id}`)} rowKey={(r) => r.id} onOpen={setOpen}
+                empty={visible.length ? 'Nothing matches.' : 'Nothing here yet. Drop files here, or ask your agent to save something.'} />
+            )}
+            {visible && (
+              <div className={`${styles.btnRow} ${styles.folderFoot}`}>
+                {busy ? <span className={styles.controlNote} role="status">{busy.step}</span> : asking ? <>
+                  <span className={styles.controlNote}>
+                    {asking === 'remove' ? `Remove ${name}? Every record in it is deleted.` : `Empty ${name}? Every record in it is deleted.`}
+                    {folder.private ? '' : ' Copies someone already has stay with them.'}
+                  </span>
+                  <button className={styles.dangerBtnSm} type="button" onClick={() => empty(asking === 'remove')}>{asking === 'remove' ? 'Remove' : 'Empty'}</button>
+                  <button className={styles.ghostBtnSm} type="button" onClick={() => setAsking(null)}>Cancel</button>
+                </> : <>
+                  {visible.length > 0 && <button className={styles.ghostBtnSm} type="button" onClick={downloadAll}>Download all</button>}
+                  {!folder.private && <CopyButton text={repoLink(wallet, name, folder.net)} label="Copy link" className={styles.ghostBtnSm} />}
+                  {visible.length > 0 && <button className={styles.ghostBtnSm} type="button" onClick={() => setAsking('empty')}>Empty</button>}
+                  {folder.private && name !== PERSONAL && <button className={styles.ghostBtnSm} type="button" onClick={() => setAsking('remove')}>Remove repo</button>}
+                </>}
+              </div>
+            )}
+          </>}
+      </div>
+
+      {over && target && !found && <div className={styles.dropCover} aria-hidden="true"><span>Drop to add to {target.name}</span></div>}
+      <Panel item={openItem} folder={openFolder} address={wallet} file={mine.file} bytes={bytes} onClose={() => setOpen(null)} onDelete={remove} />
+      {newRepo && (
+        <NewRepo me={me} wallet={wallet} taken={new Set(folders.map((f) => f.name))} onClose={() => setNewRepo(false)}
+          onMade={(repo, isPrivate) => {
+            setNewRepo(false);
+            setMade((m) => [...m, { name: repo, private: isPrivate }]);
+            if (!isPrivate) publisher.refresh();
+            onChanged?.();
+            location.hash = dataHref({ net: DEFAULT_NET, repo });
+          }} />
       )}
-      {empty && (
-        <button type="button" className={styles.dropHint} onClick={() => picker.current?.click()}>
-          Drop photos, PDFs or notes here, or ask your agent to save something for you.
-        </button>
-      )}
-      {found?.hits === null && <p className={styles.pending} role="status">Searching…</p>}
-      {found?.error && <p className={styles.formError} role="alert">{found.error}</p>}
-      {found?.hits?.length === 0 && <p className={styles.controlNote}>Nothing like “{found.q}”.</p>}
-      {found?.hits?.length > 0 && <p className={styles.controlNote}>Closest to “{found.q}” first · <button type="button" className={styles.linkBtn} onClick={() => { setQ(''); setFound(null); }}>show everything</button></p>}
-      {(shown.length > 0 || (!found && adding.length > 0)) && (
-        <ul className={styles.tiles} aria-label={found ? `Results for ${found.q}` : 'Your stuff'}>
-          {!found && adding.map((a) => <PendingTile key={a.id} title={a.title} />)}
-          {shown.slice(0, SHOWN).map((r) => <Tile key={r.id} record={r} file={file} onOpen={setOpen} />)}
-        </ul>
-      )}
-      {!found && records?.length > SHOWN && <p className={styles.controlNote}>Showing {SHOWN} of {records.length.toLocaleString()}. Search to find the rest.</p>}
-      {over && <div className={styles.dropCover} aria-hidden="true"><span>Drop to add to your stuff</span></div>}
-      <Panel record={open} file={file} onClose={() => setOpen(null)} />
     </section>
   );
 }

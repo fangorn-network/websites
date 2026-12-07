@@ -4,17 +4,19 @@ import { CopyButton } from './CopyButton';
 import { Cmd } from './Cmd';
 import styles from './Home.module.css';
 import { useAuth } from './authContext';
-import { DEFAULT_NET } from './fangorn';
+import { DEFAULT_NET, isNet } from './fangorn';
 import { truncate, explorer, formatBytes } from './format';
 import { useApi } from './Apps';
 import { MyData } from './MyData';
 import { Tokens, useNewToken, SITE_MCP } from './Agents';
 import { Views } from './Views';
+import { usePublisher } from './account';
 
 // #/account: an interface to the protocol, not the product. Most people make a token here and come back rarely, so the
 // MCP endpoint and New token sit on top. Below, three tabs: Data (what you've added, searchable), Views (what you own
 // over it: your private view, made at sign-in by POST /api/me/app, and any others), Tokens (one per agent).
-// Wallet, usage and the CLI are in Settings.
+// Data is a file explorer over every repo you have, private and public (MyData.jsx); #/account/data/<net>/<repo> opens one.
+// Wallet, usage against the free tier (src/tiers.js) and the CLI are in Settings.
 
 function Field({ label, children }) {
   return (
@@ -56,13 +58,17 @@ fangorn init`;
 
 function Settings({ open, onClose, wallet, me }) {
   const { exportKey } = useAuth();
+  const t = me?.tier;
   return (
     <Modal open={open} onClose={onClose} title="Settings" side>
-      {me && (
-        <Field label="This month">
-          <Meter label="uploads" used={Math.min(me.usage.commits, me.limits.commits)} limit={me.limits.commits} />
-          <Meter label="storage" used={Math.min(me.usage.bytes, me.limits.bytes)} limit={me.limits.bytes} format={formatBytes} />
-          <span className={styles.controlNote}>Free. Past that, uploads start again next month.</span>
+      {me?.limits?.publishesPerMonth != null && (
+        <Field label="Free tier">
+          <Meter label="publishes this month" used={Math.min(me.usage.commits ?? 0, me.limits.publishesPerMonth)} limit={me.limits.publishesPerMonth} />
+          <Meter label="storage" used={Math.min(me.usage.stored ?? 0, me.limits.storageBytes)} limit={me.limits.storageBytes} format={formatBytes} />
+          {t && <Meter label="views" used={Math.min(t.views, t.free)} limit={t.free} />}
+          <span className={styles.controlNote}>
+            Publishes start again next month. {t?.metered ? 'Past the free tier you pay as you go.' : 'Pay as you go isn’t on the test network.'} <a className={styles.resLink} href="#pricing">Pricing</a>
+          </span>
         </Field>
       )}
       <Field label="Wallet">
@@ -83,19 +89,29 @@ function Settings({ open, onClose, wallet, me }) {
   );
 }
 
-export default function Home() {
+/** The repo #/account/data/<net>/<repo> names (older links: #/account/data/<repo>), or null: `me`. */
+function openRepo(path) {
+  if (path[0] !== 'data') return null;
+  const rest = path.slice(isNet(path[1]) && path[2] != null ? 2 : 1).join('/');
+  try { return rest ? decodeURIComponent(rest) : null; } catch { return rest; }
+}
+
+export default function Home({ path = [] }) {
   const { user, walletReady } = useAuth();
   // Nothing on the page calls the account service until the wallet is made and injected (fresh email logins).
   if (!user?.wallet?.address || !walletReady) return <main className={styles.main}><p className={styles.accountNotice} role="status">Connecting your wallet…</p></main>;
-  return <Account key={user.wallet.address} />; // a new person (the sandbox switch) starts fresh
+  return <Account key={user.wallet.address} path={path} />; // a new person (the sandbox switch) starts fresh
 }
 
-function Account() {
+function Account({ path }) {
   const { user, sandbox } = useAuth();
   const wallet = user?.wallet?.address;
+  const publisher = usePublisher(wallet, DEFAULT_NET);
+  const repoName = openRepo(path);
   const { me, ready, error, refresh } = useMe();
   const [settings, setSettings] = useState(false);
   const [tab, setTab] = useState('data');
+  useEffect(() => { if (repoName != null) setTab('data'); }, [repoName]); // a link to a repo opens Data
   const [made, setMade] = useState(0); // tokens made from the top bar: the Tokens tab reloads its list
   const newToken = useNewToken(() => setMade((n) => n + 1));
   const TABS = [['data', 'Data'], ['views', 'Views'], ['tokens', 'Tokens']];
@@ -130,7 +146,7 @@ function Account() {
         </div>
       )}
       {tab === 'data' && !error && !ready && <p className={styles.pending} role="status">Setting up your space…</p>}
-      {tab === 'data' && ready && <MyData />}
+      {tab === 'data' && ready && <MyData wallet={wallet} me={me} publisher={publisher} selected={repoName} onChanged={refresh} />}
       {tab === 'views' && <Views key={ready} />}
       {tab === 'tokens' && <Tokens tick={made} onNew={newToken.open} />}
       {newToken.dialog}

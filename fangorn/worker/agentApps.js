@@ -1,5 +1,5 @@
 // Apps, made and run by an agent: MCP tools on fangorn.network/mcp (worker/mcp.js) over the same apps API the account page
-// uses (worker/apps.js), so the same policy holds: plans, the free tier's app limit, balances, agent cards. They need a
+// uses (worker/apps.js), so the same policy holds: the free tier's limits, balances, agent cards. They need a
 // token that can do "Everything" (scope apps). An app's name in these tools is its pool name, as whoami lists it (<name>-sepolia).
 //
 // ponytail: an agent can make an app that costs money without a human click. Fine on the free tier (staging); before
@@ -29,13 +29,13 @@ const FOLLOW = {
 export const APP_TOOLS = [
   {
     name: 'create_app',
-    description: "Make an app (a view) on Fangorn for the person: semantic search, an MCP server and a link to share, over the repos it follows (theirs, or anyone's), listed in Fangorn's registry so agents can find it, or private to the person. Needs a token that can do everything (scope apps). Outside the free tier an app costs what it uses, from the person's balance: tell them first. The answer has its name (use that in update_app and remove_app), URL and MCP URL.",
+    description: "Make an app (a view) on Fangorn for the person: semantic search, an MCP server and a link to share, over the repos it follows (theirs, or anyone's), listed in Fangorn's registry so agents can find it, or private to the person. Needs a token that can do everything (scope apps). Outside the free tier an app costs what it uses, from the person's balance: tell them first. This is also how to start a new repo of the person's: follow \"<their address>/<new repo>\" (or add it to an app they have, with update_app), then publish into it; the repo exists from its first publish, and is private or public as the app is. The answer has its name (use that in update_app and remove_app), URL and MCP URL.",
     inputSchema: { type: 'object', required: ['name', 'follow'], properties: {
       name: { type: 'string', description: 'A short title, e.g. "Kelp surveys". Its URL name is made from it' },
       follow: FOLLOW,
       description: { type: 'string', description: 'What it is, for agents that connect to it and for its registry listing (up to 500 characters)' },
-      price: { type: 'number', description: 'Optional: dollars (USDC) a search or MCP call, paid to the person. Omit for a free, public app' },
-      private: { type: 'boolean', description: "Optional: true makes it private. What's published through it is sealed, only the person reads it (with their Fangorn token as the bearer on its MCP), and it isn't listed in the registry. Fixed once made; no price" },
+      price: { type: 'number', description: 'Optional: dollars (USDC) a search or MCP call, paid to the person over x402. Omit for a free app' },
+      private: { type: 'boolean', description: "Optional: true makes it private. What's published through it is sealed, and it isn't listed in the registry. The person reads it free (with their Fangorn token as the bearer on its MCP). Without a price nobody else reads it; with one, anyone who pays a call's price gets that call's answer, opened. Fixed once made" },
     } },
   },
   {

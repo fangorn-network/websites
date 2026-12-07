@@ -17,7 +17,7 @@ let next = () => json({ cids: { a: 'bafy' }, txHash: '0xt', via: { app: 'u-x' } 
 const ctx = {
   registry, json,
   publish: async (token, body, req) => { published.push({ token, body, payment: req.headers.get('payment-signature') }); return next(); },
-  me: async (token) => ({ address: '0xme', plan: 'free', paidThrough: null, month: '2026-11', usage: { commits: 3 }, limits: { commits: 1000 }, payments: [], apps: [{ name: 'u-x', mcp: 'https://m', config: { follow: ['0xme/*'], paused: false } }] }),
+  me: async (token) => ({ address: '0xme', month: '2026-11', usage: { commits: 3 }, limits: { commits: 1000 }, payments: [], apps: [{ name: 'u-x', mcp: 'https://m', config: { follow: ['0xme/*'], paused: false } }] }),
 };
 const personal = [];
 ctx.personal = async (token, tool, args) => { personal.push({ token, tool, args }); return { content: [{ type: 'text', text: JSON.stringify({ tool }) }] }; };
@@ -46,7 +46,7 @@ r = await rpc('tools/call', { name: 'my_search', arguments: { query: ' receipt f
 assert.deepEqual(personal.at(-1), { token: 'fgn_g_t', tool: 'search', args: { query: 'receipt from may', type: 'file', k: 3 } });
 assert.deepEqual(JSON.parse(r.result.content[0].text), { tool: 'search' });
 r = await rpc('tools/call', { name: 'my_get', arguments: { id: 'k1', publisher: '0xsomeoneelse', repo: 'theirs' } }, 'fgn_g_t');
-assert.deepEqual(personal.at(-1), { token: 'fgn_g_t', tool: 'get', args: { id: 'k1' } }, 'only the id goes through: whose and which repo are fixed');
+assert.deepEqual(personal.at(-1), { token: 'fgn_g_t', tool: 'get', args: { id: 'k1', repo: 'theirs' } }, 'the id and the repo go through: whose is fixed (worker/mine.js personalCall)');
 for (const [name, a] of [['my_search', {}], ['my_search', { query: '  ' }], ['my_get', {}], ['my_get', { id: 3 }]]) {
   const n = personal.length;
   assert.equal((await rpc('tools/call', { name, arguments: a }, 'fgn_g_t')).result.isError, true, name);
@@ -80,4 +80,28 @@ next = () => json({ txHash: '0xpaid' });
 await rpc('tools/call', { name: 'publish', arguments: { repo: 'notes', record: { id: 'b', type: 'note' }, payment: 'sig' } }, 'fgn_g_t');
 assert.equal(published.at(-1).payment, 'sig');
 assert.equal(published.at(-1).body.payment, undefined);
+// delete and delete_repo: a publish that deletes, through the same gateway
+r = await rpc('tools/call', { name: 'delete', arguments: { repo: 'notes', ids: ['a', 'b'], records: [{ id: 'x', type: 'y' }] } }, 'fgn_g_t');
+assert.deepEqual(published.at(-1).body, { repo: 'notes', deletes: ['a', 'b'] }, 'only the delete is sent on');
+r = await rpc('tools/call', { name: 'delete_repo', arguments: { repo: 'notes', app: 'kelp-sepolia' } }, 'fgn_g_t');
+assert.deepEqual(published.at(-1).body, { repo: 'notes', app: 'kelp-sepolia', replace: true });
+const sentSoFar = published.length;
+for (const args of [{ repo: 'notes' }, { repo: 'notes', ids: [] }, { ids: ['a'] }, { repo: 'notes', ids: [1] }]) {
+  r = await rpc('tools/call', { name: 'delete', arguments: args }, 'fgn_g_t');
+  assert.equal(r.result.isError, true, JSON.stringify(args));
+}
+assert.equal(published.length, sentSoFar, 'a bad delete publishes nothing');
+r = await rpc('tools/call', { name: 'delete_repo', arguments: { repo: 'notes' } });
+assert.match(r.result.content[0].text, /Fangorn token/);
+
 console.log('mcp ok');
+
+// create_repo: a private repo beside `me`, made through the gateway with their token; the name is trimmed and lowercased
+{
+  const asked = [];
+  ctx.createRepo = async (token, name) => { asked.push([token, name]); return ['me', name]; };
+  const out = await rpc('tools/call', { name: 'create_repo', arguments: { name: ' Recipes ' } }, 'fgn_g_t');
+  assert.deepEqual([asked, JSON.parse(out.result.content[0].text)], [[['fgn_g_t', 'recipes']], { privateRepos: ['me', 'recipes'] }]);
+  assert.equal((await rpc('tools/call', { name: 'create_repo', arguments: { name: 'x' } })).result.isError, true, 'needs the token');
+  console.log('mcp create_repo ok');
+}
