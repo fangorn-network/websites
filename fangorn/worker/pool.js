@@ -1,7 +1,7 @@
 // The westmarch pool, as fangorn.network talks to it: over a service binding (POOL), with the pool's ADMIN_TOKEN, and
 // acting for a person with x-westmarch-owner. The client is westmarch's own (@fangorn-network/westmarch/control, the
 // one `westmarch apps` uses); this only takes the owner per call and reads a missing app as null. The pool is the source
-// of truth for apps; this Worker holds the policy (plans, prices, splits).
+// of truth for apps; this Worker holds the policy (the free tier, prices).
 
 import { apps } from '@fangorn-network/westmarch/control';
 

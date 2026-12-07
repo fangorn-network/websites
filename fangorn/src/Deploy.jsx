@@ -18,7 +18,7 @@ const pricesOf = (text) => {
 // #/deploy: self-serve apps in the pool (worker/apps.js, ../../pricing_3.md): name it, list the repos it follows, and
 // deploy. The pool makes it at once (no ops commit); the page waits for its /api.json to answer. Optionally it
 // publishes (Fangorn pays the gas, up to the free tier's publishes) and charges for reads over x402, paid to the owner's
-// split. "Your apps" lists the signed-in wallet's apps, to pause, resume or remove. The same API is
+// wallet. "Your apps" lists the signed-in wallet's apps, to pause, resume or remove. The same API is
 // `westmarch apps --api https://fangorn.network/api` with a Fangorn token.
 
 const POLL_MS = 10_000;

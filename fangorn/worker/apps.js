@@ -1,6 +1,6 @@
 // /api/apps: a person's apps in the pool. The pool (westmarch's worker/pool.js) is the source of truth; this is the
 // same control-plane API (westmarch's src/control.js, `westmarch apps --api https://fangorn.network/api`) with
-// fangorn.network's policy on top: the free tier, how much gas an app may spend, and prices with Fangorn's share split on chain.
+// fangorn.network's policy on top: the free tier, how much gas an app may spend, and prices, paid to the owner.
 //
 //   GET    /api/apps                              → { apps: [{ name, deployed, url, mcp, personal, config, … }] }
 //   POST   /api/apps        { name, network, follow, title?, instructions?, publishPerDay?, publishView?, prices? }
@@ -19,8 +19,7 @@
 //   - A named app on Base Sepolia also follows <owner>/<its short name>: the repo its agent card is bound in
 //     (worker/cards.js), which it relays itself. That repo needn't exist yet.
 //   - prices: { "GET /search": "$0.001", "POST /mcp/*": "$0.01", … } (westmarch's x402 routes). Buyers pay USDC on
-//     X402_NETWORK to ctx.payToFor(owner): the owner's wallet while there's no fee (FEE_BPS 0, for now), else their
-//     0xSplits split (worker/splits.js): the owner's share and Fangorn's fee, on chain.
+//     X402_NETWORK to ctx.payToFor(owner): the owner's wallet. Fangorn takes no cut.
 //     A raw `x402` is refused: payTo is ours to set.
 //   - Names starting `u-` are personal apps (worker/gateway.js), made by /api/publish, not here. They're free.
 //   - The tiers (src/tiers.js): free.views apps besides the personal one are free. Past them, where payments are on
@@ -75,7 +74,7 @@ function shortOf(name, network) {
 
 /**
  * ctx: { pool (worker/pool.js), balance (address → USD), billNow? ((owner, name) → a
- * last bill before removing), payToFor (address → { payTo }) (worker/splits.js), x402: { network, facilitator },
+ * last bill before removing), payToFor (address → { payTo }), x402: { network, facilitator },
  * chain? ({ headOf }: follows must have commits), metered? (payments are on: apps past the free ones), site? (this site's origin), bindCard? ((app's
  * status) → { repo, url, txHash } | null: its agent card, signed by the caller) }
  */
@@ -99,9 +98,9 @@ export function apps(ctx) {
     return { ...s, deployed: name, url, mcp: `${url}/mcp`, personal: name.startsWith('u-'), private: Boolean(config.private), config };
   };
 
-  /** A config from the request, checked against the free tier; prices become x402 with the owner's split. */
+  /** A config from the request, checked against the free tier; prices become x402 paid to the owner. */
   async function configOf(owner, short, input, { name, network } = {}) {
-    if (input.x402 !== undefined) throw fail(400, 'set prices, not x402: Fangorn sets where payments go (your split)');
+    if (input.x402 !== undefined) throw fail(400, 'set prices, not x402: Fangorn sets where payments go (your wallet)');
     if (input.private != null && typeof input.private !== 'boolean') throw fail(400, 'private: true or false');
     const { config } = appOf({ ...input, name: short, network: network ?? input.network, title: input.title ?? input.name });
     if (config.follow.some((f) => f === PERSONAL_REPO || f.endsWith(`/${PERSONAL_REPO}`))) {
