@@ -19,7 +19,7 @@
 //   GET    /api/me/records | /api/me/search?q= | /api/me/file/<id>   Privy  → their `me` repo, opened (worker/mine.js)
 //   POST   /api/publish (also /publish)  Fangorn token  → into the caller's repos, wherever they're hosted (worker/gateway.js)
 //   POST   /api/balance { usd }          Fangorn token or Privy  [PAYMENT-SIGNATURE]  → { balance }: a top-up for apps, over x402
-//   GET    /api/rates                    → what an app costs to run (worker/billing.js), and Fangorn's fee on sales, for the page
+//   GET    /api/rates                    → what an app costs to run (worker/billing.js), for the page
 //
 // Every BILL_EVERY (the cron in wrangler.jsonc) apps besides personal ones are billed by use against their owners'
 // balances, and paused at $0 (worker/billing.js). BILLING_MARKUP overrides the markup over Cloudflare's prices.
@@ -51,12 +51,12 @@
 //   POST   /api/deploy  …  a dedicated deployment request (worker/deploy.js): a PR to the ops repo, paid over x402 v1
 //
 // Bindings: ASSETS; KV GRANTS and DEPLOYS; Durable Object METER (class Meter: each account's usage and balance); service
-// POOL (westmarch-pool). Vars: PRIVY_APP_ID, PAY_TO (Fangorn's treasury: pay-as-you-go payments, and Fangorn's
-// side of each split), X402_NETWORK (default eip155:8453, Base), X402_FACILITATOR (default PayAI), FEE_BPS (default 0: no fee, no splits),
+// POOL (westmarch-pool). Vars: PRIVY_APP_ID, PAY_TO (Fangorn's treasury: pay-as-you-go payments and top-ups),
+// X402_NETWORK (default eip155:8453, Base), X402_FACILITATOR (default PayAI),
 // BASE_RPC_URL?, REGISTRY_URL?, DEPLOYMENT? (JSON: another deployment of Base Sepolia, e.g. a local sandbox chain).
 // Sandbox only (never production, only on localhost): SANDBOX_KEYS (JSON { name: private key }) signs in place of Privy,
-// and POST /api/dev/token { who } issues those names' Fangorn tokens. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY, POOL_ADMIN_TOKEN (the pool's ADMIN_TOKEN), SPLITS_KEY
-// (makes owners' splits on Base; a few cents of gas each), GITHUB_TOKEN (for /api/deploy).
+// and POST /api/dev/token { who } issues those names' Fangorn tokens. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY, POOL_ADMIN_TOKEN (the pool's ADMIN_TOKEN),
+// GITHUB_TOKEN (for /api/deploy).
 
 import { DurableObject } from 'cloudflare:workers';
 import { PrivyClient } from '@privy-io/node';
@@ -71,7 +71,6 @@ import { billAll, ratesOf, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS } from './billing.js'
 import { poolOf } from './pool.js';
 import { cardFor, cardPathOf, bindCard, unbindCard } from './cards.js';
 import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
-import { splits } from './splits.js';
 import { getAddress } from 'viem';
 import { mcp } from './mcp.js';
 import { mine, personalCall } from './mine.js';
@@ -220,25 +219,15 @@ const whoOf = async (req, env) => {
   return local ? { kind: 'global', ...local } : t && !t.startsWith('fgn_') ? { kind: 'global', ...await walletOf(privyOf(env), t) } : t;
 };
 
-// Fangorn's fee on what apps sell over x402, in bps. 0 (for now): no fee and no splits, sales go straight to the
-// owner's wallet. Set FEE_BPS to take one again: each owner then gets a split (worker/splits.js), which needs PAY_TO and SPLITS_KEY.
-const feeOf = (env) => (env.FEE_BPS ? Number(env.FEE_BPS) : 0);
-
 // `req`/`ctx`: the caller's request, so an app's agent card can be bound (on create) and unbound (on remove) on their
 // wallet. Without them, no cards.
 const appsOf = (env, site, req, ctx) => {
   const pay = x402Of(env);
-  let made;
   // A card (un)bound on the caller's wallet, through the app, unmetered.
   const cardPublish = async (body) => publish(gatewayOf(env, ctx, '/api/publish', site), await whoOf(req, env), body, req, { unmetered: true });
   return apps({
     pool: poolFrom(env),
-    payToFor: async (owner) => {
-      if (!feeOf(env)) return { payTo: getAddress(owner) };
-      if (!env.PAY_TO) throw fail(503, 'selling is not set up yet (PAY_TO)');
-      made ??= splits({ key: env.SPLITS_KEY, treasury: env.PAY_TO, feeBps: feeOf(env), network: pay.network, rpcUrl: env.BASE_RPC_URL || undefined });
-      return made.payToFor(owner);
-    },
+    payToFor: async (owner) => ({ payTo: getAddress(owner) }), // what a view sells goes straight to its owner: Fangorn takes no cut
     x402: pay, chain: chain(), site,
     balance: (address) => meterOf(env)(address).balance(),
     ...(meteredOf(env) && { metered: true, billNow: (owner, name) => billOne(env, owner, name) }),
@@ -361,7 +350,7 @@ async function api(req, env, ctx, path) {
   // The pricing tiers in force here (src/tiers.js, TIERS), for the pages that show them.
   if (path === '/api/tiers' && req.method === 'GET') return json({ tiers: tiers(), lines: describe(), metered: meteredOf(env) });
   if (path === '/api/balance' && req.method === 'POST') return topUp(req, env, await callerOf(req, env, 'apps'), body, new URL(req.url).origin);
-  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: tiers().payg.minBalance, topUps: TOP_UPS, network: x402Of(env).network, feeBps: feeOf(env), metered: meteredOf(env), freeApps: viewLimits(meteredOf(env)).free, mostApps: viewLimits(meteredOf(env)).most });
+  if (path === '/api/rates' && req.method === 'GET') return json({ ...ratesOf(markupOf(env)), minBalance: tiers().payg.minBalance, topUps: TOP_UPS, network: x402Of(env).network, metered: meteredOf(env), freeApps: viewLimits(meteredOf(env)).free, mostApps: viewLimits(meteredOf(env)).most });
   if (path === '/api/apps' || path.startsWith('/api/apps/')) return json(await appsRoute(appsOf(env, new URL(req.url).origin, req, ctx), req.method, path, await callerOf(req, env, 'apps'), body));
   if (path === '/api/grants') {
     const who = await walletOf(privyOf(env), bearer(req));
@@ -433,7 +422,7 @@ async function health(env) {
     x402: { network, facilitator: fac, payTo: env.PAY_TO ?? null },
     configured: {
       privy: Boolean(env.PRIVY_APP_ID && env.PRIVY_APP_SECRET && env.PRIVY_PRIVATE_KEY), pool: Boolean(env.POOL && env.POOL_ADMIN_TOKEN),
-      meter: Boolean(env.METER), grants: Boolean(env.GRANTS), splits: Boolean(env.SPLITS_KEY), payTo: Boolean(env.PAY_TO),
+      meter: Boolean(env.METER), grants: Boolean(env.GRANTS), payTo: Boolean(env.PAY_TO),
       billing: { metered: meteredOf(env), markup: markupOf(env) },
     },
   };

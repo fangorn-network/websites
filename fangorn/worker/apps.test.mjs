@@ -1,6 +1,6 @@
 // Run: node worker/apps.test.mjs
 // /api/apps (worker/apps.js) over a pool that behaves like westmarch's: only the owner sees and changes their apps;
-// the plan caps publishing; prices become x402 paid to the owner's split; raw x402 and u- names are refused.
+// the plan caps publishing; prices become x402 paid to the owner; raw x402 and u- names are refused.
 import assert from 'node:assert';
 import { apps, route, routesOf, viewLimits } from './apps.js';
 import { setTiers, TIERS } from '../src/tiers.js';
@@ -9,12 +9,12 @@ import { fakePool } from './testing.mjs';
 
 const A = '0x7699006DAD0cC3d9b898F5362E8f11e8d8C89930', ME = '0xabc0000000000000000000000000000000000001', YOU = '0x2222222222222222222222222222222222222222';
 const a_ = A.toLowerCase(); // follow rules are stored with the publisher lowercased
-const SPLIT = '0x5911111111111111111111111111111111111111';
+const PAID_TO = '0x5911111111111111111111111111111111111111'; // what payToFor answers here
 const fp = fakePool({ apps: { 'taken-sepolia': { owner: YOU, config: { network: 'baseSepolia', follow: [`${A}/x`] } } } });
-const splitsAsked = [];
+const payToAsked = [];
 const ctx = {
   pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }),
-  payToFor: async (o) => { splitsAsked.push(o); return { payTo: SPLIT }; }, x402: { network: 'eip155:8453', facilitator: 'https://facilitator.payai.network' },
+  payToFor: async (o) => { payToAsked.push(o); return { payTo: PAID_TO }; }, x402: { network: 'eip155:8453', facilitator: 'https://facilitator.payai.network' },
   chain: { headOf: async (_n, pub, repo) => repo !== 'nothing' }, metered: true,
   balance: async (o) => balances[o] ?? 0, billNow: async (o, n) => { billed.push(n); },
 };
@@ -84,10 +84,10 @@ for (const follow of [`${YOU}/me`, 'me', `${A}/me`]) {
   }
 }
 
-// publishing within the plan, and prices: x402 to the owner's split on Base
+// publishing within the plan, and prices: x402 to the owner on Base
 const sold = await a.create(ME, { name: 'sold', network: 'baseSepolia', follow: `${A}/kelp`, publishPerDay: 50, prices: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
-assert.deepEqual(fp.apps['sold-sepolia'].config.x402, { payTo: SPLIT, network: 'eip155:8453', facilitator: 'https://facilitator.payai.network', routes: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
-assert.deepEqual(splitsAsked, [YOU, ME]); // YOU: the private app sold above
+assert.deepEqual(fp.apps['sold-sepolia'].config.x402, { payTo: PAID_TO, network: 'eip155:8453', facilitator: 'https://facilitator.payai.network', routes: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
+assert.deepEqual(payToAsked, [YOU, ME]); // YOU: the private app sold above
 assert.equal(sold.config.publishPerDay, 50);
 await assert.rejects(a.create(ME, { name: 'third', network: 'baseSepolia', follow: `${A}/kelp` }), /2 views already/);
 // publishing on mainnet isn't open to anyone yet
