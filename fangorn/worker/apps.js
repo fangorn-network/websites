@@ -119,11 +119,12 @@ export function apps(ctx) {
     if ((config.publishPerDay ?? 0) > max) throw fail(403, `publishPerDay: up to ${max}`);
     if (config.network === 'base' && config.publishPerDay) throw fail(403, 'publishing through an app on Base mainnet spends real gas: not open yet');
     if (config.publishView) throw fail(403, 'publishView spends gas on every new root: not open yet');
-    // A single named repo must exist already (a typo would index nothing). Rules (a publisher's everything, a name
-    // from anyone, a prefix) are for repos that don't exist yet too: those are taken as given.
+    // Someone else's single named repo must exist already (a typo would index nothing). The owner's own may be new:
+    // following it is how a repo starts (it exists from its first publish, through this app). Rules (a publisher's
+    // everything, a name from anyone, a prefix) are for repos that don't exist yet too: those are taken as given.
     if (ctx.chain) for (const f of config.follow) {
       const k = followKind(f);
-      if (f === cardRepo) continue;
+      if (f === cardRepo || k.publisher?.toLowerCase() === owner.toLowerCase()) continue;
       if (k.kind === 'repo' && !await ctx.chain.headOf(config.network, k.publisher, k.repo)) throw fail(400, `${f} has no commits yet: publish to it first`);
     }
     const routes = routesOf(input.prices);

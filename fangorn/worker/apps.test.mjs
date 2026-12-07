@@ -43,8 +43,8 @@ for (const [input, status, why] of [
 
 // follow rules beyond one repo: a publisher's everything, a name from anyone, prefixes. Only a single named repo has to
 // exist already; rules are taken as given (they're for repos to come too).
-const ruled = await a.create(YOU, { name: 'rules', network: 'baseSepolia', follow: [`${A}/*`, '*/kelp-surveys', 'nothing', `${A}/lb-*`, 'eonet-*', 'kelp-surveys'] });
-assert.deepEqual(ruled.config.follow, [`${a_}/*`, 'kelp-surveys', 'nothing', `${a_}/lb-*`, 'eonet-*', `${YOU}/rules`]);
+const ruled = await a.create(YOU, { name: 'rules', network: 'baseSepolia', follow: [`${A}/*`, '*/kelp-surveys', 'nothing', `${A}/lb-*`, 'eonet-*', 'kelp-surveys', `${YOU}/brand-new`] }); // their own repo may be new: it starts with its first publish
+assert.deepEqual(ruled.config.follow, [`${a_}/*`, 'kelp-surveys', 'nothing', `${a_}/lb-*`, 'eonet-*', `${YOU}/brand-new`, `${YOU}/rules`]);
 for (const [follow, why] of [
   ['*', /every repo/], ['*/*', /every repo/], ['ab*', /at least 3/], ['0x12/kelp', /0x address/], [`${A}/a b`, /repo name/], ['/^x/', /0x address/],
 ]) await assert.rejects(a.create(YOU, { name: 'bad-rule', network: 'baseSepolia', follow: [follow] }), (e) => e.status === 400 && why.test(e.message), follow);
