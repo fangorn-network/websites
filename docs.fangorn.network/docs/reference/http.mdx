@@ -1,0 +1,171 @@
+---
+title: fangorn.network HTTP API
+sidebar_label: HTTP API
+---
+
+# fangorn.network HTTP API
+
+**Base URL:** `https://fangorn.network`. Bodies are JSON. Every error body is `{ "error": "…" }`, sometimes with more
+fields. Endpoints that take a token accept `OPTIONS` preflights from any origin.
+
+This is the account and publishing API. Each view also serves its own API, at `https://fangorn.network/apps/<name>`:
+see [View API](/reference/view-api).
+
+## Authentication
+
+| Credential | Looks like | Where you get it | Used for |
+|---|---|---|---|
+| **Fangorn token** | `fgn_g_…` | Account → New token, or `POST /api/tokens` | everything below that takes a token, `/mcp`, your private views |
+| **Per-app grant** | opaque | a person approves an app at its `connect` link | that app's own `/publish`, on that person's repos |
+| **x402 payment** | `PAYMENT-SIGNATURE` header | signed by the payer's wallet | priced routes, publishes past the free tier |
+
+Send tokens as `Authorization: Bearer <token>`.
+
+### Scopes
+
+A Fangorn token carries scopes. The account page offers two presets:
+
+| Preset | Scopes | Can |
+|---|---|---|
+| **Everything** (`agent`) | `me`, `publish`, `apps` | read and add to private data, publish to any of your repos, make, change and pay for views |
+| **Your data** (`data`) | `me` | publish into `me`, and read `me` and your other private repos |
+
+A request outside its token's scopes is `403`. Tokens are stored hashed; a revoked token stops working within a minute.
+
+## Publishing
+
+### `POST /api/publish`
+
+Into the caller's own repos, wherever they're hosted. A token with only `me` publishes into `me` and nothing else; every other repo, private ones included, needs `publish`.
+Also served at `POST /publish`.
+
+| Body field | |
+|---|---|
+| `repo` | Which repo |
+| `record` \| `records` \| `commits` | One record; up to 500 in one commit; or up to 50 `{ repo, records, deletes?, replace?, pin? }` in one transaction |
+| `file` | With `record`: `{ json }` or `{ base64, mime }`, up to 5 MB |
+| `pin` | Payload keys holding references to pin |
+| `deletes` | Record ids to take out |
+| `replace` | `true`: the commit's records become the whole state |
+| `app` | Which view relays it, when several follow the repo |
+
+**Answer:** the relaying view's answer ([`PublishResult`](/reference/view-api#publishresult), or `{ publisher, repo,
+cids, txHash }` for `records`, or `{ publisher, txHash, commits }` for `commits`), plus `via: { app, runtime }` and
+`usage`. Past the free tier: `402`, with `price`, `account` and `over`, and x402's `PAYMENT-REQUIRED` header. Send the
+same request again with `PAYMENT-SIGNATURE`.
+
+Routing and errors: [Publish data](/publish#over-http).
+
+### `POST /apps/{name}/publish`
+
+The same, into one view. Takes a Fangorn token (Fangorn derives a one-call grant for that view, and meters it like any
+publish) or the view's per-app grant. A Fangorn token only works at this path, not at a view's own hostname.
+
+## Account
+
+### `GET /api/me`
+
+Token or signed-in session. → `{ address, usage, limits, apps }`: your wallet address, this month's publishes and
+storage, your tier's limits, and your views.
+
+### `POST /api/me/repos`
+
+`{ "name": "recipes" }` → `{ repos }`. A private repo in your personal app. 2 to 63 characters: lowercase letters,
+digits, dots, dashes, underscores.
+
+### `DELETE /api/me/repos/{name}`
+
+→ `{ repos }`. Your personal app stops following it. What was published stays on chain, sealed.
+
+### `POST /api/tokens` · `GET /api/tokens` · `DELETE /api/tokens`
+
+A signed-in session only (the website's Privy access token, not a Fangorn token). `POST { preset?, name? }` →
+`{ token, address, preset, scopes }`. Without `name` it replaces that preset's last token. `DELETE { preset? }` or
+`{ id }` revokes.
+
+## Apps
+
+Token with the `apps` scope. `{name}` is the view's name as the API gives it: `<name>-sepolia` on Base Sepolia.
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/api/apps` | → `{ apps: [App] }` |
+| `POST` | `/api/apps` | Create. → `App` |
+| `GET` | `/api/apps/{name}` | → `App` |
+| `PATCH` | `/api/apps/{name}` | Change what you pass. → `App` |
+| `PUT` | `/api/apps/{name}` | Create or replace, from a whole config (what `westmarch apps` sends). → `App` |
+| `DELETE` | `/api/apps/{name}` | Remove. Its data stays |
+| `POST` | `/api/apps/{name}/pause` \| `resume` \| `run` | Stop its runs (it keeps serving) · start again · index now |
+| `POST` | `/api/apps/{name}/card` | Bind its registry card again. → `{ card: { repo, url, txHash } }` |
+
+**Create body:**
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | Required. Lowercase letters, digits, dashes; up to 50; not ending `-sepolia`; not starting `u-` |
+| `network` | string | Required. `baseSepolia` |
+| `follow` | string[] | Required. 1 to 50 [rules](/views#follow-rules) |
+| `title` | string | Display name, up to 80 characters |
+| `instructions` | string | For agents at MCP `initialize`; the registry description |
+| `prices` | object | `{ "<METHOD /path>": "$0.01" }` ([Price a view](/pricing#set-a-price)) |
+| `private` | boolean | Only at creation |
+| `publishPerDay` | integer | Publishes a day it relays, up to your tier's allowance |
+
+`PATCH` takes `follow`, `title`, `instructions`, `prices` (`null` for free), `publishPerDay` and `paused`. `x402` is
+refused: Fangorn sets `payTo` to your wallet.
+
+**App:**
+
+| Field | |
+|---|---|
+| `name`, `deployed` | Its name in the pool, e.g. `kelp-sepolia` |
+| `url`, `mcp` | Where it's served, and its MCP URL |
+| `private`, `personal` | Whether it's private; whether it's your personal app |
+| `config` | Its config: `name` (title), `network`, `follow`, `instructions`, `x402`, `publishPerDay`, `paused`, … |
+| `wallet` | Its gas wallet |
+| `stitch`, `records`, `embedded` | Index progress: the saved stitch `{ root, block, caughtUp }`, record count, records with vectors |
+| `lastRun`, `lastError`, `nextRun` | Its last and next runs |
+| `card` \| `cardError` | On create: its registry card, or why binding failed |
+
+| Status | |
+|---|---|
+| `400` | A field it won't take; the error says which |
+| `403` | Outside your tier (`publishPerDay`, mainnet publishing), or no balance for a paid view (`topUp: true`) |
+| `404` | You have no view by that name |
+| `409` | The name is taken, or you're at your limit of views |
+
+### `POST /api/balance`
+
+`{ "usd": 10 }` with an x402 payment → `{ balance }`. Prepaid balance for views past the free ones. Only where paid
+tiers are on.
+
+## Registry
+
+### `GET /api/repos`
+
+| Query | |
+|---|---|
+| `q` | Ranks by meaning. Without it: newest first |
+| `publisher` | Only this publisher's repos |
+| `k` | How many |
+
+→ `{ stitch, repos: [{ publisher, repo, head, updated, name, description, card_url, records?, holds? }] }`.
+
+## Plans and rates
+
+| Path | → |
+|---|---|
+| `GET /api/tiers` | `{ tiers, lines, metered }`: the limits in force ([Pricing and limits](/reference/limits)) |
+| `GET /api/rates` | What a paid view costs to run, the top-up options, the payment network |
+
+## Per-app grants
+
+For apps that publish on people's behalf ([Publish data](/publish#letting-your-users-publish)). The person's side
+runs on the website; an app uses:
+
+| Method | Path | |
+|---|---|---|
+| `GET` | `/api/grant` | Bearer: a grant. → `{ address, app, repos, perDay }` |
+| `POST` | `/api/sign` | Bearer: a grant. `{ message }` or `{ messages }` (head updates) → `{ signature(s) }`, checked against the grant |
+
+westmarch's `/publish` calls these for you; you only need them to relay commits yourself.

@@ -3,7 +3,8 @@ import { CopyButton } from './CopyButton';
 import { useAuth } from './authContext';
 import { usePublisher } from './account';
 import { Modal } from './Modal';
-import { useApi, useApps, useRates, appTitle, followSummary, NewAppDialog, AccessField, priceOf, pricesOf, priceError } from './Apps';
+import { NewAppDialog, AccessField } from './Apps';
+import { useApi, useApps, useRates, appTitle, followSummary, priceOf, pricesOf, priceError } from './appsApi';
 import styles from './Home.module.css';
 
 // Views: what you own over your data (in the pool, /api/apps; called apps there). Each follows repos, indexes their

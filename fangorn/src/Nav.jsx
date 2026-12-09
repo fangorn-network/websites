@@ -7,7 +7,7 @@ function ThemeToggle({ dark, setDark }) {
   function flip() {
     const theme = dark ? 'light' : 'dark';
     document.documentElement.dataset.theme = theme;
-    try { localStorage.theme = theme; } catch {}
+    try { localStorage.theme = theme; } catch { /* storage is blocked: the choice lasts this visit */ }
     setDark(!dark);
   }
   return (
@@ -19,15 +19,6 @@ function ThemeToggle({ dark, setDark }) {
       </svg>
     </button>
   );
-}
-
-// On the landing page, glide to the section; elsewhere the hash takes you there (App.jsx).
-function toSection(event) {
-  const section = document.getElementById(event.currentTarget.hash.slice(1));
-  if (!section) return;
-  event.preventDefault();
-  const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  section.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
 }
 
 export default function Nav({ page }) {
@@ -62,7 +53,8 @@ export default function Nav({ page }) {
     <nav className={styles.nav} aria-label="Main">
       <a href="#" className={styles.logo}>Fangorn</a>
       <a href="#/explore" className={styles.link} aria-current={page === 'explore' ? 'page' : undefined}>Explore</a>
-      <a href="#pricing" className={`${styles.link} ${styles.docs}`} onClick={toSection}>Pricing</a>
+      <a href="#/how" className={`${styles.link} ${styles.docs}`}>How it works</a>
+      <a href="#/pricing" className={`${styles.link} ${styles.docs}`}>Pricing</a>
       <a href="https://docs.fangorn.network" className={`${styles.link} ${styles.docs}`}>Docs</a>
       <div className={styles.right}>
         <div className={styles.desktopTools}><ThemeToggle dark={dark} setDark={setDark} /></div>
@@ -78,7 +70,8 @@ export default function Nav({ page }) {
           </button>
           <div className={styles.menuPanel} id="site-options" hidden={!open}>
             <div className={styles.menuTools}>
-              <a href="#pricing" className={styles.link} onClick={(e) => { setOpen(false); toSection(e); }}>Pricing</a>
+              <a href="#/how" className={styles.link}>How it works</a>
+              <a href="#/pricing" className={styles.link}>Pricing</a>
               <a href="https://docs.fangorn.network" className={styles.link}>Docs</a>
               <ThemeToggle dark={dark} setDark={setDark} />
             </div>

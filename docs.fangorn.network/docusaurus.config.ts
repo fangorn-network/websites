@@ -6,7 +6,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 
 const config: Config = {
   title: 'Fangorn Docs',
-  tagline: 'Publish data. Get found.',
+  tagline: 'Build on verifiable data: publish it, serve it as an MCP, price it.',
   favicon: 'img/favicon.svg',
 
   future: {
@@ -23,7 +23,7 @@ const config: Config = {
     locales: ['en'],
   },
 
-  markdown: {mermaid: true},
+  markdown: {mermaid: true, format: 'detect'},
   themes: ['@docusaurus/theme-mermaid'],
 
   stylesheets: [
@@ -70,9 +70,10 @@ const config: Config = {
       title: 'Fangorn',
       logo: {alt: 'Fangorn', src: 'img/favicon.svg'},
       items: [
-        {type: 'doc', docId: 'publish', label: 'Publish', position: 'left'},
-        {type: 'doc', docId: 'find', label: 'Find', position: 'left'},
-        {type: 'doc', docId: 'build', label: 'Build', position: 'left'},
+        {type: 'doc', docId: 'quickstart', label: 'Quickstart', position: 'left'},
+        {type: 'doc', docId: 'guides/publish', label: 'Guides', position: 'left'},
+        {type: 'doc', docId: 'reference/http', label: 'Reference', position: 'left'},
+        {type: 'doc', docId: 'protocol/data-model', label: 'Protocol', position: 'left'},
         {href: 'https://fangorn.network', label: 'fangorn.network', position: 'right'},
         {href: 'https://github.com/fangorn-network', label: 'GitHub', position: 'right'},
       ],
@@ -84,9 +85,10 @@ const config: Config = {
           title: 'Docs',
           items: [
             {label: 'Overview', to: '/'},
-            {label: 'Publish', to: '/publish'},
-            {label: 'Find', to: '/find'},
-            {label: 'Build', to: '/build'},
+            {label: 'Quickstart', to: '/quickstart'},
+            {label: 'Guides', to: '/publish'},
+            {label: 'API reference', to: '/reference/http'},
+            {label: 'Protocol', to: '/protocol/data-model'},
             {label: 'Explore', href: 'https://fangorn.network/#/explore'},
           ],
         },
@@ -103,7 +105,7 @@ const config: Config = {
     prism: {
       theme: prismThemes.github,
       darkTheme: prismThemes.dracula,
-      additionalLanguages: ['bash', 'json'],
+      additionalLanguages: ['bash', 'json', 'typescript'],
     },
   } satisfies Preset.ThemeConfig,
 };

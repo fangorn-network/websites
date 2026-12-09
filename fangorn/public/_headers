@@ -1,0 +1,11 @@
+# Security headers for every static response (Privy production checklist:
+# https://docs.privy.io/security/implementation-guide/content-security-policy).
+# Privy's baseline policy, plus what this site loads: the Base RPCs
+# (publicnode from the SDK, base.org from viem's defaults in src/pay.js), and
+# *.fangorn.network (IPFS gateway, storage workers, registry).
+# Recheck after a @privy-io/react-auth upgrade, or when adding an RPC / VITE_RPC_URL.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://auth.privy.io https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://explorer-api.walletconnect.com; font-src 'self' data: https://fonts.reown.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; child-src https://auth.privy.io https://verify.walletconnect.com https://verify.walletconnect.org; frame-src https://auth.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com; connect-src 'self' https://auth.privy.io wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://*.rpc.privy.systems https://explorer-api.walletconnect.com https://rpc.walletconnect.com https://rpc.walletconnect.org https://pulse.walletconnect.org https://api.web3modal.org https://base-sepolia-rpc.publicnode.com https://base-rpc.publicnode.com https://sepolia.base.org https://mainnet.base.org https://*.fangorn.network; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

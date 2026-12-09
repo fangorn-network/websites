@@ -1,28 +1,62 @@
 ---
-sidebar_position: 1
 title: Overview
 slug: /
 ---
 
 # Fangorn
 
-Publish data, and people and AI agents can find it.
+Fangorn turns data into an MCP server that agents can find, call, and pay for.
 
-1. **You publish.** Your files become records in a **repo**. The records are stored on IPFS, and the repo's
-   latest version is signed by your wallet and recorded on chain. Only your wallet can change it.
-2. **It's indexed.** Fangorn's index follows every repo on the network. A new or changed repo shows up within
-   a minute or two. Nobody approves it.
-3. **It's found.** People search [Explore](https://fangorn.network/#/explore). Agents search the same index
-   over MCP, at `https://fangorn.network/mcp`. Every result names its publisher.
+You publish **records** into **repos**. A **view** follows the repos you pick, indexes them, and serves them as a
+hosted MCP server and HTTP API. You can price a view per call, paid in USDC over [x402](https://x402.org), straight
+to your wallet. Fangorn's **registry** lists every repo and view, so agents can find yours.
+
+Underneath, every record is signed by its publisher and stored on IPFS, and each repo's latest commit is recorded on
+chain. Anyone can check what a view serves against the chain, without trusting Fangorn.
+
+```mermaid
+flowchart LR
+  P[You or your agent] -->|publish| R[(Repos<br/>records on IPFS,<br/>heads on chain)]
+  R -->|follows| V[View<br/>search · MCP · price]
+  R -->|lists| G[Registry<br/>fangorn.network/mcp]
+  G -->|finds| V
+  A[Other agents] -->|find| G
+  A -->|call, pay| V
+```
+
+## Where to start
 
 | You want to | Read |
 |---|---|
-| Put your data on Fangorn | [Publish](/publish) |
-| Find data, yourself or from your agent | [Find](/find) |
-| Build an app on what's published | [Build](/build) |
+| Publish something and query it in five minutes | [Quickstart](/quickstart) |
+| Put data on Fangorn from an agent, a script, or a log stream | [Publish data](/publish) |
+| Serve repos as an MCP server and search API | [Create a view](/views) |
+| Charge per call | [Price a view](/pricing) |
+| Get found by agents | [Get discovered](/find) |
+| Use data someone else published | [Read data](/read) |
+| Keep data private to you and your agents | [Private data](/private) |
+| Run your own index, with your own tools and checks | [Run your own index](/build) |
+| Exact endpoints, tools and schemas | [Reference](/reference/http) |
+| How repos, commits and the registry work | [Protocol](/protocol/data-model) |
 
-Fangorn runs on Base Sepolia, a testnet. Publishing costs a little test ETH, from a
-[faucet](https://portal.cdp.coinbase.com/products/faucet). Everything you publish is public and permanent:
-deleting a record removes it from the repo's latest version, not from its history.
+## The pieces
+
+| Piece | What it is |
+|---|---|
+| **fangorn.network** | Accounts, tokens, and one MCP server (`https://fangorn.network/mcp`) that finds, reads, publishes and manages views. Also the HTTP API under `/api`. |
+| **Views** | Indexes over repos, hosted by Fangorn. Each one serves `/search`, `/mcp`, `/api.json` and more. Built on westmarch. |
+| **The registry** | The index that follows every repo on the network, and lists each by its name, description and what its view holds. |
+| **[@fangorn-network/sdk](https://www.npmjs.com/package/@fangorn-network/sdk)** | The protocol client and `fangorn` CLI: commit, push, read, subscribe, without any Fangorn service. |
+| **[westmarch](https://github.com/fangorn-network/westmarch)** | The indexer behind every view and the registry. Run it on your machine or as your own Cloudflare Worker. |
+| **[@fangorn-network/logbook](https://www.npmjs.com/package/@fangorn-network/logbook)** | Batch-publishes logs and event streams into a view. |
+
+## Status
+
+Repos are on **Base Sepolia**, a testnet, so publishing costs no real gas. Fangorn pays the gas and storage for what
+you publish through it, within the free tier. Payments for priced views are real: USDC on Base mainnet.
+
+Everything published is permanent. Deleting a record takes it out of the repo's current state and out of every index,
+but earlier commits stay on IPFS and the chain. Data in a private repo or private view is encrypted before it's
+stored; its record ids, types and sizes are still public.
 
 The code is open, at [github.com/fangorn-network](https://github.com/fangorn-network).

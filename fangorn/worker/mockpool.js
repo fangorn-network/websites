@@ -24,7 +24,7 @@ export function fakePool({ apps = {}, publish } = {}) {
       if (app[2] === '/publish') { published.push({ app: app[1], auth: init.headers.authorization, body }); return publish ? publish(app[1], init.headers.authorization, body) : ok({ publisher: '0xpub', repo: body.repo, cids: {}, txHash: '0xtx' }); }
       // A private app's reads (westmarch src/indexer/reads.js), over what was published into it here.
       const rows = published.filter((p) => p.app === app[1]).flatMap(({ body: b }) => (b.records ?? (b.record ? [b.record] : [])).map((r) => ({ publisher: (apps[app[1]]?.owner ?? '0xpub'), repo: b.repo, cid: 'bafy', ...r, ...(b.file && { file: b.file }) })));
-      const latest = [...new Map(rows.map((r) => [r.id, r])).values()].map(({ file, ...r }) => r);
+      const latest = [...new Map(rows.map((r) => [r.id, r])).values()].map((r) => { const kept = { ...r }; delete kept.file; return kept; });
       if (app[2] === '/view.json') return ok({ records: latest });
       if (app[2] === '/search') { const q = (u.searchParams.get('q') ?? '').toLowerCase(); return ok(latest.filter((r) => JSON.stringify(r).toLowerCase().includes(q)).map((r) => ({ ...r, score: 1 }))); }
       const file = app[2]?.match(/^\/file\/[^/]+\/[^/]+\/(.+)$/);

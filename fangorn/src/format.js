@@ -44,3 +44,9 @@ export function formatBytes(n) {
   const decimals = value >= 100 || Number.isInteger(value) ? 0 : 1;
   return `${value.toFixed(decimals)} ${units[i]}`;
 }
+
+/** The rows whose text holds `q`, case ignored; all of them with no `q`. */
+export const matching = (rows, q, text) => {
+  const needle = q.trim().toLowerCase();
+  return needle ? rows.filter((r) => text(r).toLowerCase().includes(needle)) : rows;
+};

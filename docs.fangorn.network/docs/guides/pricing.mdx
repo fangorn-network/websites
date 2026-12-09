@@ -1,0 +1,123 @@
+---
+title: Price a view
+slug: /pricing
+---
+
+# Price a view
+
+A view can charge per call. Buyers pay in USDC over [x402](https://x402.org), an HTTP payment protocol: no account,
+no API key, no invoice. The payment goes straight to your wallet. Fangorn takes no cut.
+
+## Set a price
+
+<details open>
+<summary>One price for every call</summary>
+
+From an agent: `create_app` or `update_app` with `price`, in dollars a call (0.001 to 100). `null` makes it free again.
+
+> Price my kelp view at a cent a call.
+
+This prices `GET /search`, `GET /view.json`, and every MCP tool call (`POST /mcp/*`) at the same amount.
+
+</details>
+
+<details open>
+<summary>A price per route</summary>
+
+`prices` in `POST /api/apps` or `PATCH /api/apps/<name>` maps routes to prices:
+
+```bash
+curl -s -X PATCH https://fangorn.network/api/apps/kelp-sepolia \
+  -H "authorization: Bearer $FANGORN_TOKEN" -H 'content-type: application/json' \
+  -d '{ "prices": { "GET /search": "$0.001", "POST /mcp/search": "$0.01", "POST /mcp/get": "$0.002", "GET /view.json": "$0.25" } }'
+```
+
+| Route | Charges |
+|---|---|
+| `GET /search` | Each HTTP search |
+| `GET /view.json` | The whole index |
+| `GET /api.json` | The manifest (usually left free) |
+| `POST /mcp/<tool>` | Calls to that MCP tool only |
+| `POST /mcp/*` | Any MCP tool call |
+| `POST /mcp` | Every MCP message |
+
+Prices are strings: `"$0.01"`, up to six decimals. `prices: null` removes them all.
+
+</details>
+
+Some things are never charged, whatever you set:
+
+- MCP `initialize` and `tools/list`, so an agent can see the tools before it pays.
+- The **gist** (`GET /centroids.json` and the MCP `gist` tool): a free preview of what the view holds.
+- `OPTIONS` preflights.
+
+Fangorn fills in `payTo` with your wallet's address, and refuses a raw `x402` config, so payments can only go to
+you.
+
+## What a buyer sees
+
+A request to a priced route without a payment gets `402 Payment Required`, with a `PAYMENT-REQUIRED` header naming the
+price, the network, the asset and `payTo`. The client signs a USDC authorization
+([EIP-3009](https://eips.ethereum.org/EIPS/eip-3009), so the buyer needs no ETH) and sends the request again with a
+`PAYMENT-SIGNATURE` header.
+
+```mermaid
+sequenceDiagram
+  participant B as Buyer
+  participant V as View
+  participant F as Facilitator
+  B->>V: GET /search?q=…
+  V-->>B: 402 + PAYMENT-REQUIRED
+  B->>V: GET /search?q=… + PAYMENT-SIGNATURE
+  V->>F: verify
+  V->>V: run the search
+  V->>F: settle (only if it answered without error)
+  V-->>B: 200 + results + PAYMENT-RESPONSE (tx)
+```
+
+The payment is verified before the route runs and settled after it answers. If the answer is an HTTP error, a
+JSON-RPC error, or a tool result with `isError`, it isn't settled and the buyer pays nothing.
+
+Settlement is a real USDC transfer on Base mainnet. The facilitator ([PayAI](https://facilitator.payai.network))
+submits it and pays the gas, and the `PAYMENT-RESPONSE` header carries the transaction hash. Every priced route is
+listed in `/api.json` under `x402`, with its price, network and `payTo`.
+
+## Paying from code
+
+Any x402 v2 client works. With `@x402/core` and `@x402/evm`:
+
+```js
+import { x402Client, x402HTTPClient } from "@x402/core/client";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const url = "https://fangorn.network/apps/kelp-sepolia/search?q=urchin+barrens";
+const first = await fetch(url);                     // 402 if priced
+
+const client = new x402Client();
+registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.BUYER_KEY) });
+const http = new x402HTTPClient(client);
+
+const required = http.getPaymentRequiredResponse((h) => first.headers.get(h), await first.json());
+console.log(required.accepts[0]);                   // { amount, network, payTo, … }: check before paying
+
+const payment = await client.createPaymentPayload(required);
+const res = await fetch(url, { headers: http.encodePaymentSignatureHeader(payment) });
+console.log(await res.json(), http.getPaymentSettleResponse((h) => res.headers.get(h)));
+```
+
+For MCP, give the client's HTTP transport a `fetch` that pays, such as `wrapFetchWithPayment` from `@x402/fetch`.
+
+Through the registry's `call` tool, paid tools can't be used: an agent adds the view's MCP server itself and pays it
+directly.
+
+## Selling private data
+
+A [private view](/private) with prices sells reads of sealed data. You read free with your own token. Anyone else
+gets a priced route's answer, opened, once their payment verifies: that call's answer and nothing else. Routes
+without a price stay closed to them.
+
+## What you pay
+
+Prices are what buyers pay you. What a view costs you to run is separate: three views are free, and past that a view
+runs on a prepaid balance where paid tiers are on. See [Pricing and limits](/reference/limits).

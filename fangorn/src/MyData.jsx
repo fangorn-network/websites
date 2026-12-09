@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from './Modal';
 import { CopyButton } from './CopyButton';
 import { Fields } from './RepoPage';
-import { DataTable, matching, dataHref } from './PublicRepos';
-import { formatBytes } from './format';
+import { DataTable } from './PublicRepos';
+import { formatBytes, matching } from './format';
 import { useAuth } from './authContext';
 import { DEFAULT_NET, NETWORKS } from './fangorn';
-import { useApi, localHeaders, REPO_NAME } from './Apps';
-import { readRepoPage, readFiles, relayPublish, repoHref, repoLink, limitMessage } from './account';
+import { useApi, localHeaders, REPO_NAME } from './appsApi';
+import { readRepoPage, readFiles, relayPublish, repoHref, repoLink, limitMessage, dataHref } from './account';
 import { useMine, usePreview, recordsOf, save, titleOf, isFile, canPreview } from './me';
 import { zip, safeName, distinct } from './zip';
 import styles from './Home.module.css';
@@ -90,7 +90,8 @@ const detailsOf = (payload = {}) => Object.entries(payload).filter(([k, v]) => !
 function Panel({ item, folder, address, file, bytes, onClose, onDelete }) {
   const preview = usePreview(item?.raw, file); // private images come through the session, as Blobs
   const [state, setState] = useState({ busy: null, error: null, asking: false });
-  useEffect(() => { setState({ busy: null, error: null, asking: false }); }, [item?.id]);
+  const [openId, setOpenId] = useState(item?.id);
+  if (item?.id !== openId) { setOpenId(item?.id); setState({ busy: null, error: null, asking: false }); } // another record: start over
   async function run(what, fn) {
     setState({ busy: what, error: null, asking: false });
     try { await fn(); setState({ busy: null, error: null, asking: false }); }
@@ -206,7 +207,8 @@ export function MyData({ wallet, me, publisher, selected, onChanged }) {
 
   // The folders: private ones first (`me` on top), then what the chain lists that isn't one of them.
   const chain = publisher.repos;
-  const privateNames = [...new Set([...(me?.repos?.length ? me.repos : [PERSONAL]), ...made.filter((m) => m.private).map((m) => m.name)])];
+  const listed_ = me?.repos;
+  const privateNames = useMemo(() => [...new Set([...(listed_?.length ? listed_ : [PERSONAL]), ...made.filter((m) => m.private).map((m) => m.name)])], [listed_, made]);
   const folders = useMemo(() => {
     const listed = chain ?? [];
     const onChain = (name) => listed.find((r) => r.repo === name);
@@ -215,7 +217,7 @@ export function MyData({ wallet, me, publisher, selected, onChanged }) {
       ...listed.filter((r) => !privateNames.includes(r.repo)).map((r) => ({ name: r.repo, private: false, net: r.net, chain: r })),
       ...made.filter((m) => !m.private && !onChain(m.name)).map((m) => ({ name: m.name, private: false, net: DEFAULT_NET, chain: null })),
     ];
-  }, [privateNames.join('/'), chain, made]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [privateNames, chain, made]);
   const name = selected, folder = name == null ? null : folders.find((f) => f.name === name);
   const target = folder ?? (name == null ? folders[0] : null); // where dropped files go: the open repo, or `me` from the list
 
@@ -236,13 +238,16 @@ export function MyData({ wallet, me, publisher, selected, onChanged }) {
     const t = setTimeout(mine.refresh, RECHECK_MS);
     return () => clearTimeout(t);
   }, [settling, watching, mine.records, mine.refresh]);
-  useEffect(() => {
-    if (!mine.records) return;
+  // The index answered: what it now has is no longer on its way, and what it dropped is no longer gone.
+  const [indexed, setIndexed] = useState(null);
+  if (mine.records && mine.records !== indexed) {
+    setIndexed(mine.records);
     const have = new Set(mine.records.map((r) => `${r.repo ?? PERSONAL}/${r.id}`));
     setAdding((a) => (a.some((x) => have.has(`${x.repo}/${x.id}`)) ? a.filter((x) => !have.has(`${x.repo}/${x.id}`)) : a));
     setGone((g) => { const keep = [...g].filter((k) => have.has(k)); return keep.length === g.size ? g : new Set(keep); });
-  }, [mine.records]);
-  useEffect(() => { setFilter(''); setAsking(null); setNotice(null); }, [name]);
+  }
+  const [at, setAt] = useState(name);
+  if (name !== at) { setAt(name); setFilter(''); setAsking(null); setNotice(null); } // another repo: start over
 
   const watch = () => setWatching(Date.now() + RECHECK_FOR_MS);
   /** A change to a repo that isn't an upload: a publish that deletes (worker/gateway.js). */
@@ -271,7 +276,7 @@ export function MyData({ wallet, me, publisher, selected, onChanged }) {
       else { done(); publisher.refresh(); pub.refresh(); }
       onChanged?.();
     } catch (e) { done(); setNotice(friendly(e)); }
-  }, [target, getAccessToken, wallet, publisher, pub, onChanged]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [target, getAccessToken, wallet, publisher, pub, onChanged]);
   const over = useDropAnywhere(add);
 
   /** An item's file, as a Blob. */
@@ -310,7 +315,7 @@ export function MyData({ wallet, me, publisher, selected, onChanged }) {
     try {
       if (visible?.length) await change({ repo: name, replace: true });
       setGone((g) => new Set([...g, ...(visible ?? []).map((r) => `${r.repo}/${r.id}`)]));
-      if (forget) { await api('DELETE', `/api/me/repos/${encodeURIComponent(name)}`); location.hash = dataHref(); }
+      if (forget) { await api('DELETE', `/api/me/repos/${encodeURIComponent(name)}`); location.assign(dataHref()); }
       if (folder.private) watch(); else { publisher.refresh(); pub.refresh(); }
       onChanged?.();
     } catch (e) { setNotice(friendly(e)); }

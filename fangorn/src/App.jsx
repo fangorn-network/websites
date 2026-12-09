@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import './index.css';
 import Nav from './Nav';
-import Landing from './Landing';
+import Landing, { How, Pricing } from './Landing';
 import { Footer } from './Footer';
 import Home from './Home';
 import Connect from './Connect';
@@ -31,12 +31,11 @@ function Account({ path }) {
     return (
       <main className="appSplash">
         <section className="signIn">
-          <h1>Your app</h1>
-          <p>Sign in with email. You get an app that holds your data and that your agent can search. Free to start.</p>
+          <h1>Sign in</h1>
           {configured
             ? <button className="appSplashBtn" onClick={login} type="button">Sign in</button>
             : <p>Sign-in is unavailable on this build.</p>}
-          <a href="#/explore">Browse public data</a>
+          <a href="#/explore">Explore the registry</a>
         </section>
       </main>
     );
@@ -63,6 +62,9 @@ export default function App() {
     hash.startsWith('#/connect') ? <Connect /> :
     // #/deploy: self-serve apps in the pool (worker/apps.js). Not linked yet: the plumbing, for testing.
     route === '#/deploy' ? <Deploy /> :
+    // #/how, #/pricing: what the landing page leaves out (src/Landing.jsx).
+    route === '#/how' ? <How /> :
+    route === '#/pricing' ? <main><Pricing /></main> :
     // #/data/<net>/<publisher>/<repo>: one repo's public page, the link a publisher shares.
     hash.startsWith('#/data/') ? <RepoPage key={hash} {...parseRepoHash(hash)} /> :
     <Landing />;

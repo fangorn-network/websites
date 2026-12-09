@@ -1,0 +1,147 @@
+---
+title: fangorn.network MCP
+sidebar_label: MCP server
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+# fangorn.network MCP
+
+**URL:** `https://fangorn.network/mcp`. MCP over streamable HTTP, stateless: one JSON-RPC message per `POST`.
+
+One server finds, reads, publishes and manages views. The registry's tools need nothing. The rest need your
+[Fangorn token](/reference/http#authentication) as `Authorization: Bearer fgn_g_…`.
+
+Each view has its own MCP server too, with `search`, `gist`, `repos`, `get`: see [View API](/reference/view-api#post-mcp).
+
+## Add it to your agent
+
+Leave out the token line to read only.
+
+<Tabs groupId="agent">
+<TabItem value="claude-code" label="Claude Code">
+
+```bash
+claude mcp add --transport http fangorn https://fangorn.network/mcp \
+  --header "Authorization: Bearer $FANGORN_TOKEN"
+```
+
+</TabItem>
+<TabItem value="claude" label="Claude">
+
+**Settings → Connectors → Add custom connector**: `https://fangorn.network/mcp`. Custom connectors can't send a token
+yet, so this is read only.
+
+</TabItem>
+<TabItem value="codex" label="Codex">
+
+```bash
+export FANGORN_TOKEN=fgn_g_...
+codex mcp add fangorn --url https://fangorn.network/mcp --bearer-token-env-var FANGORN_TOKEN
+```
+
+</TabItem>
+<TabItem value="cursor" label="Cursor">
+
+`~/.cursor/mcp.json`:
+
+```json
+{ "mcpServers": { "fangorn": { "url": "https://fangorn.network/mcp", "headers": { "Authorization": "Bearer fgn_g_..." } } } }
+```
+
+</TabItem>
+<TabItem value="vscode" label="VS Code">
+
+```bash
+code --add-mcp '{"name":"fangorn","type":"http","url":"https://fangorn.network/mcp","headers":{"Authorization":"Bearer fgn_g_..."}}'
+```
+
+</TabItem>
+<TabItem value="gemini" label="Gemini CLI">
+
+```bash
+gemini mcp add --transport http fangorn https://fangorn.network/mcp \
+  --header "Authorization: Bearer $FANGORN_TOKEN"
+```
+
+</TabItem>
+<TabItem value="windsurf" label="Windsurf">
+
+`~/.codeium/windsurf/mcp_config.json`:
+
+```json
+{ "mcpServers": { "fangorn": { "serverUrl": "https://fangorn.network/mcp", "headers": { "Authorization": "Bearer fgn_g_..." } } } }
+```
+
+</TabItem>
+<TabItem value="cline" label="Cline">
+
+`cline_mcp_settings.json`:
+
+```json
+{ "mcpServers": { "fangorn": { "type": "streamableHttp", "url": "https://fangorn.network/mcp", "headers": { "Authorization": "Bearer fgn_g_..." } } } }
+```
+
+</TabItem>
+<TabItem value="opencode" label="opencode">
+
+`opencode.json`:
+
+```json
+{ "mcp": { "fangorn": { "type": "remote", "url": "https://fangorn.network/mcp", "headers": { "Authorization": "Bearer fgn_g_..." } } } }
+```
+
+</TabItem>
+<TabItem value="other" label="Other">
+
+Any MCP client: a remote (streamable HTTP) server at `https://fangorn.network/mcp`, with header
+`Authorization: Bearer fgn_g_...`.
+
+</TabItem>
+</Tabs>
+
+## Registry tools (no token)
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `find` | `query?`, `publisher?`, `k?` (1–50, default 20) | Repos by meaning over name, card and gist; newest first without `query`. Each: `publisher, repo, head, updated, name, description, card_url`, and `records`, `holds` when its view has a gist |
+| `repo` | `publisher`, `repo` | `head`, `updated`, the whole `card`, and `gist` (or null) |
+| `read` | `publisher`, `repo`, `id?` | With `id`: that record's current version (`id, cid, type, payload`). Without: `{ total, records }`, the first 100 |
+| `tools` | `publisher`, `repo` | The tools of the MCP server that repo's card names |
+| `call` | `publisher`, `repo`, `tool`, `arguments?` | That tool's result, forwarded. https only, no caller credentials, one hop, 25 s, 60,000 characters. Not for paid or authenticated tools |
+
+## Your data (token)
+
+| Tool | Scope | Arguments | Does |
+|---|---|---|---|
+| `whoami` | any token | | Your address, private repos, and views (each with its MCP URL) |
+| `usage` | any token | | This month's publishes and storage against your tier, and recent payments |
+| `publish` | `me` for `me`; `publish` for any other repo | `repo`, `record` \| `records`, `file?`, `pin?`, `app?`, `payment?` | Into one of your repos ([Publish data](/publish#from-an-agent)) |
+| `delete` | as `publish` | `repo`, `ids` (up to 500), `app?`, `payment?` | Records out, by id. One commit; counts as a publish |
+| `delete_repo` | as `publish` | `repo`, `app?`, `payment?` | Every record out, in one commit. The name stays yours |
+| `create_repo` | any token | `name` | A private repo beside `me` |
+| `my_search` | `me` | `query`, `type?`, `k?` | Your private repos, by meaning, opened |
+| `my_get` | `me` | `id`, `repo?` (default `me`) | One private record, its file decrypted inline (JSON, or `{ base64, mime }`, up to 5 MB) |
+
+## Views (token, scope `apps`)
+
+| Tool | Arguments | Does |
+|---|---|---|
+| `create_app` | `name`, `follow`, `description?`, `price?`, `private?` | A view. → `{ name, url, mcp, follow, private, paused }` |
+| `update_app` | `app`, `follow?`, `description?`, `price?` (or `null`), `paused?` | Changes only what you pass. `follow` replaces the whole list |
+| `remove_app` | `app` | Removes it. Its data stays |
+
+`price` is dollars a call (0.001–100), applied to `GET /search`, `GET /view.json` and every MCP tool call. For
+per-route prices, use [`PATCH /api/apps`](/reference/http#apps).
+
+## Paying past the free tier
+
+When a publish is past your tier and paid tiers are on, the tool result carries the x402 payment requirements
+instead of publishing. The agent signs a payment with an x402 client and calls again with `payment` (the
+`PAYMENT-SIGNATURE` value).
+
+## Errors
+
+A tool's failure is a normal result with `isError: true` and the reason as text, never a JSON-RPC error. JSON-RPC
+errors are only for malformed messages (`-32700`, `-32600`) and unknown methods (`-32601`).

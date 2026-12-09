@@ -1,0 +1,92 @@
+---
+title: The registry
+---
+
+# The registry
+
+The **DataRegistry** contract holds one thing per repo: its head and position. It's the only part of Fangorn with
+authority, and it's small: it checks the publisher's signature, checks the parent, computes the new head, and appends
+to a log. It never fetches a commit.
+
+## Moving a head
+
+A publish ends with an **Update**: the commit's fields, signed by the publisher.
+
+```solidity
+function updateBySig(
+  address publisher, string repo, uint64 epoch,
+  bytes32 parent, bytes32 diff, bytes32 root, bytes car,
+  bytes signature
+) returns (bytes32 head)
+```
+
+The signature is [EIP-712](https://eips.ethereum.org/EIPS/eip-712) over `(publisher, keccak256(repo), epoch, parent,
+diff, root, keccak256(car))`, with the registry's chain and address in the domain. Anyone can submit it, so a relayer
+can pay the gas; on the hosted service, the view that relays your publish does. `update(...)` is the same, signed by
+the transaction's sender.
+
+The contract then:
+
+1. Checks the epoch is in the window ([below](#epochs)), else `EpochOutOfWindow`.
+2. Checks `parent` is the current head, else `StaleStateRoot`. A push is a compare-and-swap, like a git ref update.
+3. Computes the head: it serializes `{ car, diff, repo, root, epoch, parent }` as a DAG-CBOR map and hashes it with
+   SHA-256. That's exactly the digest an IPLD library gets for the commit block, so the on-chain head is the commit's
+   CID.
+4. Stores `(pos + 1, head)` and appends a log leaf.
+
+Because the head is computed from the commit's own fields, the contract can't be handed a head that doesn't match a
+commit. And since heads never repeat, a signed update applies at most once.
+
+### Epochs
+
+Every commit carries its **epoch**, the hour it was made (`EPOCH_SECONDS = 3600`). The registry accepts it only if it
+isn't in the future and is at most 24 epochs old (`WINDOW = 24`). So whoever orders transactions can delay a signed
+update, but can't land it more than a day late. And because the epoch is hashed into the head, every reader knows when
+a commit was made, to within a day, without a timestamp service.
+
+## The update log
+
+Every accepted update appends a leaf to a Merkle mountain range on chain, and emits:
+
+```solidity
+event Updated(address indexed publisher, bytes32 indexed repo_id, string repo,
+              uint64 pos, bytes32 parent, bytes32 head, uint64 index, uint64 timestamp);
+```
+
+The event carries the whole leaf, so anyone can rebuild the log from events alone. The log puts every repo's updates
+in one order. Each `(publisher, repo)` appears in it at positions 1, 2, 3 and so on, which is what `subscribe` reads.
+Folding the log and keeping each repo's last entry gives the state of every repo at any point in time, past or
+present. Finding a repo's head as of a past time takes two log openings.
+
+| View | |
+|---|---|
+| `getHead(publisher, repoId)` | `(pos, head)` |
+| `repoCount(publisher)` | How many repos a publisher has |
+| `logRoot()` | The log's current root |
+| `currentEpoch()` | `block.timestamp / 3600` |
+
+A repo's name can't be unregistered: it's the publisher's from its first commit. Emptying a repo is a commit that
+deletes everything.
+
+## The global root
+
+The chain doesn't store one root over everything; that would make concurrent updates invalidate each other. Instead,
+the **global root** is a fold of the log: a sparse Merkle tree keyed by publisher, then by repo, each leaf a repo's
+`(pos, head)`. Anyone computes the same one for the same log. It links to every head, each head to its commits, each
+commit to its state and records. One hash covers everything published up to that point.
+
+Views are functions of it. That's what makes an index checkable: see [Indexes and views](/protocol/indexes).
+
+## What you trust
+
+| Claim | Holds because |
+|---|---|
+| Every head of `(P, repo)` was set by `P` | The registry keys heads by the signer |
+| History is one line, with no forks | The parent must be the current head |
+| What you read is what the head names | Every block is checked against its hash |
+| An index didn't fake a record | A record reads straight from the head, with no index between |
+
+What you don't get: availability. If nobody serves a block, the read fails. Each publisher pins their own data (the
+hosted service pins for you).
+
+The full model, with proofs, is [Fangorn I](/protocol/papers).

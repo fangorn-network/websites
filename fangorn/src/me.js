@@ -7,8 +7,8 @@
 // object URL, save one with a temporary <a download>.
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from './authContext';
-import { localHeaders } from './Apps';
-import { opaqueId, relayPublish, MAX_FILE_BYTES } from './account';
+import { localHeaders } from './appsApi';
+import { opaqueId, MAX_FILE_BYTES } from './account';
 
 /** Raster images, the only files shown inline (westmarch src/indexer/reads.js INLINE_TYPES). */
 export const PREVIEWABLE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);

@@ -183,7 +183,7 @@
 .copy:hover { border-color: var(--hi); }
 
 /* Agent setup: the supported agents as a row of marks, the chosen one's command under it. */
-.agents { max-width: 48rem; margin-bottom: 20px; }
+.agents { max-width: 48rem; }
 .agentTabs { display: flex; flex-wrap: wrap; gap: 8px; }
 .agentTab {
   display: inline-flex;
@@ -211,3 +211,109 @@
 }
 
 .connect { max-width: 52rem; overflow-wrap: anywhere; }
+
+/* The three ways in: one panel under the hero, the page's main thing. */
+.start {
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--s1);
+  box-shadow: var(--shadow);
+}
+.start .command { background: var(--s2); }
+.steps { list-style: none; counter-reset: step; display: grid; gap: 14px; margin-top: 20px; }
+.steps > li { counter-increment: step; display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; }
+.steps > li::before {
+  content: counter(step);
+  grid-row: 1 / span 3;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--s3);
+  color: var(--hi2);
+  font: 700 0.875rem var(--display);
+}
+.steps > li > * { grid-column: 2; }
+.steps > li::before { grid-row: 1 / span 6; }
+.pick { display: flex; align-items: center; gap: 10px; margin-block: 10px 8px; font-size: 0.875rem; color: var(--sub); }
+.pick select { font: 600 0.9375rem var(--sans); color: var(--ink); background: var(--s2); border: 1px solid var(--line2); border-radius: 10px; padding: 8px 12px; }
+.pick select:focus-visible { border-color: var(--hi); }
+.steps > li > .btnA { justify-self: start; margin-block: 12px 6px; }
+.steps .command, .panel .command { margin-bottom: 0; }
+.panel { margin-top: 20px; }
+.panel code, .steps p code { font: 0.9em var(--mono); }
+.panel .command pre { white-space: pre; overflow-x: auto; }
+.result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--hi) 45%, var(--line2));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--hi) 8%, var(--s1));
+}
+.result span { font: 700 0.75rem var(--sans); letter-spacing: 0.06em; color: var(--hi2); }
+.result code { font: 0.8125rem/1.65 var(--mono); overflow-wrap: anywhere; }
+
+.gets, .live { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.gets .cardBody { margin-top: 6px; }
+.h3 { font: 750 1.25rem/1.2 var(--display); letter-spacing: -0.02em; color: var(--ink); margin-block: 32px 4px; }
+.tools { max-width: 48rem; }
+.tools > div { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 12px; padding-block: 12px; border-bottom: 1px solid var(--line2); }
+.tools dt code { font: 600 0.875rem var(--mono); color: var(--hi2); }
+.tools dd { color: var(--sub); }
+
+.liveCard {
+  display: block;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--s1);
+  color: inherit;
+  min-width: 0;
+  transition: border-color 0.15s;
+}
+.liveCard:hover { border-color: var(--hi); }
+.liveCard p {
+  margin-top: 4px;
+  color: var(--sub);
+  font-size: 0.9375rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (max-width: 760px) {
+  .gets, .live { grid-template-columns: 1fr; }
+}
+
+.under { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 40px; max-width: 60rem; }
+.under > div { padding-block: 14px; border-top: 1px solid var(--line2); }
+.under dt { font: 700 1.0625rem var(--display); color: var(--ink); }
+.under dd { color: var(--sub); margin-top: 2px; }
+@media (max-width: 760px) { .under { grid-template-columns: 1fr; } }
+
+.pick { flex-wrap: wrap; margin-top: 0; color: var(--text); font-size: 1rem; }
+.pickNote { margin-left: auto; font-size: 0.875rem; color: var(--sub); }
+.pickHow { font-size: 0.875rem; color: var(--sub); margin-bottom: 8px; }
+.mode { display: inline-flex; margin-top: 20px; padding: 3px; border: 1px solid var(--line2); border-radius: 999px; background: var(--s2); }
+.modeBtn { padding: 6px 14px; border: none; border-radius: 999px; background: none; color: var(--sub); font: 600 0.875rem var(--sans); cursor: pointer; }
+.modeBtn:hover { color: var(--ink); }
+.modeBtn[aria-checked="true"] { background: var(--s1); color: var(--ink); box-shadow: 0 1px 0 var(--hi); }
+.modeBtn:focus-visible { outline: 2px solid var(--hi); outline-offset: 2px; }
+.panel > .pickNote { display: block; margin-top: 10px; }
+.steps > li > p { align-self: center; min-height: 28px; display: flex; align-items: center; }
+.trust { margin-top: 20px; color: var(--sub); text-align: center; }
+.headRow { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+.pattern { display: block; margin-top: 10px; font: 0.8125rem/1.5 var(--mono); color: var(--hi2); overflow-wrap: anywhere; }
+.when { float: right; margin-left: 10px; font-size: 0.8125rem; color: var(--dim); }
+.liveCard p { -webkit-line-clamp: 2; }
+
+.heroCart { margin-top: 8px; }
