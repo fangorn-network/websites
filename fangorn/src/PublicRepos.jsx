@@ -46,11 +46,3 @@ export function DataTable({ label, columns, rows, rowKey, onOpen, empty }) {
     </div>
   );
 }
-
-export const matching = (rows, q, text) => {
-  const needle = q.trim().toLowerCase();
-  return needle ? rows.filter((r) => text(r).toLowerCase().includes(needle)) : rows;
-};
-
-// #/account/data/<net>/<repo>: one of your repos, opened. Bare: your account, on `me`.
-export const dataHref = (r) => (r ? `#/account/data/${r.net}/${encodeURIComponent(r.repo)}` : '#/account');

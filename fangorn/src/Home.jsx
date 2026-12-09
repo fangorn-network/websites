@@ -6,9 +6,10 @@ import styles from './Home.module.css';
 import { useAuth } from './authContext';
 import { DEFAULT_NET, isNet } from './fangorn';
 import { truncate, explorer, formatBytes } from './format';
-import { useApi } from './Apps';
+import { useApi } from './appsApi';
 import { MyData } from './MyData';
-import { Tokens, useNewToken, SITE_MCP } from './Agents';
+import { Tokens, ConnectDialog } from './Agents';
+import { SITE_MCP } from './clients';
 import { Views } from './Views';
 import { usePublisher } from './account';
 
@@ -111,9 +112,10 @@ function Account({ path }) {
   const { me, ready, error, refresh } = useMe();
   const [settings, setSettings] = useState(false);
   const [tab, setTab] = useState('data');
-  useEffect(() => { if (repoName != null) setTab('data'); }, [repoName]); // a link to a repo opens Data
+  const [opened, setOpened] = useState(repoName);
+  if (repoName !== opened) { setOpened(repoName); if (repoName != null) setTab('data'); } // a link to a repo opens Data
   const [made, setMade] = useState(0); // tokens made from the top bar: the Tokens tab reloads its list
-  const newToken = useNewToken(() => setMade((n) => n + 1));
+  const [newToken, setNewToken] = useState(false); // the New token dialog, opened from the top bar or the Tokens tab
   const TABS = [['data', 'Data'], ['views', 'Views'], ['tokens', 'Tokens']];
 
   return (
@@ -132,7 +134,7 @@ function Account({ path }) {
           <span className={styles.fieldValueMono}>{SITE_MCP}</span>
           <CopyButton text={SITE_MCP} className={styles.ghostBtnSm} />
         </div>
-        <button className={styles.primaryBtn} type="button" onClick={newToken.open}>New token</button>
+        <button className={styles.primaryBtn} type="button" onClick={() => setNewToken(true)}>New token</button>
       </div>
       <nav className={styles.tabs} role="tablist" aria-label="Account">
         {TABS.map(([k, label]) => (
@@ -148,8 +150,8 @@ function Account({ path }) {
       {tab === 'data' && !error && !ready && <p className={styles.pending} role="status">Setting up your space…</p>}
       {tab === 'data' && ready && <MyData wallet={wallet} me={me} publisher={publisher} selected={repoName} onChanged={refresh} />}
       {tab === 'views' && <Views key={ready} />}
-      {tab === 'tokens' && <Tokens tick={made} onNew={newToken.open} />}
-      {newToken.dialog}
+      {tab === 'tokens' && <Tokens tick={made} onNew={() => setNewToken(true)} />}
+      {newToken && <ConnectDialog onClose={() => setNewToken(false)} onMade={() => setMade((n) => n + 1)} />}
       <Settings open={settings} onClose={() => setSettings(false)} wallet={wallet} me={me} />
     </main>
   );

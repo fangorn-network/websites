@@ -1,15 +1,4 @@
-// The agents Fangorn's MCP server is set up in, one way each: the landing page shows these without a token (public
-// search), the New token dialog (src/Agents.jsx) with one. Add a harness here and both pick it up.
-import { DEFAULT_NET } from './fangorn';
-
-// This build's site: where it's served from. On a dev server (localhost) that's the deployed site of the build's
-// network: sepolia.fangorn.network for Base Sepolia, fangorn.network for Base. `npm run local`: the local Worker.
-const DEPLOYED = DEFAULT_NET === 'base' ? 'https://fangorn.network' : 'https://sepolia.fangorn.network';
-const LOCAL = import.meta.env?.VITE_LOCAL_MOCKS === '1';
-const here = typeof location === 'undefined' ? null : location;
-export const SITE = LOCAL ? 'http://localhost:8787' : !here || /^(localhost|127\.0\.0\.1)$/.test(here.hostname) ? DEPLOYED : here.origin;
-export const SITE_MCP = `${SITE}/mcp`;
-
+// The agents' marks (src/clients.js names one each).
 // Marks from Simple Icons (CC0), drawn in the page's ink. Brands that ask not to be redrawn (OpenAI, VS Code) get
 // their name alone.
 const MARKS = {
@@ -28,33 +17,3 @@ export function Mark({ name, size = 20 }) {
   if (!d) return null;
   return <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden="true" focusable="false"><path d={d} /></svg>;
 }
-
-const auth = (t) => ({ Authorization: `Bearer ${t}` });
-const pretty = (v) => JSON.stringify(v, null, 2);
-
-/**
- * [{ key, name, mark?, how, block(url, token?) → text to copy, token? }]. `how`: where the block goes, one line.
- * `token: false`: no way to give it a bearer, so the token dialog leaves it out.
- */
-export const CLIENTS = [
-  { key: 'claude-code', name: 'Claude Code', mark: 'claude', how: 'Run this in your terminal.',
-    block: (url, t) => `claude mcp add --transport http fangorn ${url}${t ? ` \\\n  --header "Authorization: Bearer ${t}"` : ''}` },
-  { key: 'claude', name: 'Claude', mark: 'claude', token: false, how: 'In Claude: Settings, Connectors, Add custom connector. Paste this address.',
-    block: (url) => url },
-  { key: 'codex', name: 'Codex', how: 'Run this in your terminal.',
-    block: (url, t) => (t ? `export FANGORN_TOKEN=${t}\ncodex mcp add fangorn --url ${url} --bearer-token-env-var FANGORN_TOKEN` : `codex mcp add fangorn --url ${url}`) },
-  { key: 'cursor', name: 'Cursor', mark: 'cursor', how: 'Add this to ~/.cursor/mcp.json.',
-    block: (url, t) => pretty({ mcpServers: { fangorn: { url, ...(t && { headers: auth(t) }) } } }) },
-  { key: 'vscode', name: 'VS Code', mark: 'githubcopilot', how: 'Run this in your terminal, then use it from Copilot’s agent mode.',
-    block: (url, t) => `code --add-mcp '${JSON.stringify({ name: 'fangorn', type: 'http', url, ...(t && { headers: auth(t) }) })}'` },
-  { key: 'gemini', name: 'Gemini CLI', mark: 'googlegemini', how: 'Run this in your terminal.',
-    block: (url, t) => `gemini mcp add --transport http fangorn ${url}${t ? ` \\\n  --header "Authorization: Bearer ${t}"` : ''}` },
-  { key: 'windsurf', name: 'Windsurf', mark: 'windsurf', how: 'Add this to ~/.codeium/windsurf/mcp_config.json.',
-    block: (url, t) => pretty({ mcpServers: { fangorn: { serverUrl: url, ...(t && { headers: auth(t) }) } } }) },
-  { key: 'cline', name: 'Cline', mark: 'cline', how: 'In Cline: MCP Servers, Configure. Add this to cline_mcp_settings.json.',
-    block: (url, t) => pretty({ mcpServers: { fangorn: { type: 'streamableHttp', url, ...(t && { headers: auth(t) }) } } }) },
-  { key: 'opencode', name: 'opencode', mark: 'opencode', how: 'Add this to opencode.json.',
-    block: (url, t) => pretty({ mcp: { fangorn: { type: 'remote', url, ...(t && { headers: auth(t) }) } } }) },
-  { key: 'other', name: 'Other', mark: 'modelcontextprotocol', how: 'Any MCP client: add this as a remote (streamable HTTP) server.',
-    block: (url, t) => (t ? `Server   ${url}\nHeader   Authorization: Bearer ${t}` : url) },
-];

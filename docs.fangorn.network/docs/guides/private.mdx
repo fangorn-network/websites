@@ -1,0 +1,79 @@
+---
+title: Private data
+slug: /private
+---
+
+# Private data
+
+Fangorn can hold data only you and your agents read: a person's memory across every agent they use, an app's
+customer records, data you want to sell call by call. It's encrypted before it reaches IPFS or the chain, then indexed
+and searched like anything else, for you.
+
+## Your `me` repo
+
+Every account has a private repo called `me`, in a **personal app** made on first use. It's free and doesn't count as
+one of your views.
+
+From an agent with your token:
+
+> Save this to Fangorn: my dentist is Dr. Ortiz, next appointment 14 January.
+
+> What did I save about the dentist?
+
+The agent uses `publish` with `repo: "me"`, then `my_search` and `my_get`. `my_get` returns the record with its file
+decrypted inline.
+
+Over HTTP: `POST /api/publish` with `"repo": "me"`. Reading `me` over HTTP is for signed-in sessions on the website
+(`/api/me/records`, `/api/me/search`); agents use the MCP tools.
+
+## More private repos
+
+`create_repo` makes another private repo beside `me`, for one kind of thing (`recipes`, `receipts`). Up to five on the
+free tier. Same tools: `publish` into it, `my_search` and `my_get` read it (pass `repo`). Publishing into a repo other than `me`
+needs a token that can do **Everything**.
+
+Over HTTP: `POST /api/me/repos { "name": "recipes" }`; `DELETE /api/me/repos/recipes` stops following it (what was
+published stays on chain, sealed).
+
+## Private views
+
+A view made with `private: true` seals everything published through it. Use it when the data should be searchable by
+you (or bought by others) but not public, or when other people publish into something you own.
+
+```bash
+curl -s https://fangorn.network/api/apps \
+  -H "authorization: Bearer $FANGORN_TOKEN" -H 'content-type: application/json' \
+  -d '{ "name": "intake", "network": "baseSepolia", "follow": ["0xYOU/intake"], "private": true }'
+```
+
+You read it with your own Fangorn token (one with the `me` scope) as the bearer on its routes and MCP. No token gets
+`401` and someone else's gets `403`. Per-app grants are refused, yours included.
+
+A private view can follow other publishers' repos. What they publish into it is sealed with the view's keys, and you
+read it. With prices set, anyone who pays gets that one call's answer, decrypted, and routes without a price stay
+closed ([Price a view](/pricing#selling-private-data)).
+
+Private views aren't listed in the registry, and you can't switch a view between private and public after it's made.
+
+## What's protected and what isn't
+
+Confidentiality covers **content**, not metadata.
+
+| Public, on chain and IPFS | Sealed |
+|---|---|
+| repo name, publisher, heads, commit times | payloads |
+| record ids and types | files |
+| sizes, and when each record changed | |
+
+So give private records opaque ids (a random UUID) and put names in the payload, never in the id.
+
+## Who can decrypt
+
+Keys are held by the pool that runs the views (Fangorn's operator, on Cloudflare): one random key per publisher and
+repo, wrapped under the pool's master key, with a key per record derived from it. The pool can decrypt everything, so
+you are trusting it not to. If you publish into someone else's private view, that view's owner can read what you
+publish.
+
+Other limits: no key rotation yet, a reader who saw something keeps it, and a revoked token still reads for up to a
+minute. The full scheme, and the plan for releasing keys without the pool holding them, is
+[Protocol: sealed data](/protocol/sealing).

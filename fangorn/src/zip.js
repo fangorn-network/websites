@@ -19,7 +19,7 @@ export function crc32(bytes) {
 }
 
 /** A name safe inside an archive: no path climbing, no separators but the ones we put. */
-export const safeName = (name) => String(name).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^\.+/, '_').slice(0, 180) || 'file';
+export const safeName = (name) => String(name).replace(/[\\/:*?"<>|\p{Cc}]+/gu, '_').replace(/^\.+/, '_').slice(0, 180) || 'file';
 
 /** `names` made distinct, in order: "a.png", "a (2).png". */
 export function distinct(names) {

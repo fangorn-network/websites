@@ -1,0 +1,56 @@
+---
+title: Pricing and limits
+---
+
+# Pricing and limits
+
+Buyers pay you for calls to your views, at prices you set, straight to your wallet. Fangorn takes no cut; see
+[Price a view](/pricing). Separately, Fangorn charges you for relaying publishes and running views past the free tier.
+That's what this page covers.
+
+## Free tier
+
+| | |
+|---|---|
+| Personal app | Your private `me` repo, plus up to 5 more private repos, searchable by your agents |
+| Views | 3, besides your personal app |
+| Publishes | 500 a month (UTC), across every repo. Also the most one view relays in a day |
+| Storage | 1 GB uploaded through Fangorn, in total |
+
+Gas and storage for publishes within these limits are Fangorn's. The live numbers are at
+[`GET /api/tiers`](/reference/http#plans-and-rates).
+
+## Pay as you go
+
+Past the free tier, where paid tiers are on:
+
+| | |
+|---|---|
+| A publish | $0.01, plus $0.005 a MB uploaded, paid per publish over x402 (USDC) |
+| Views | Up to 20, the free ones included. Views past the free three run on a prepaid balance, billed for what they use at Cloudflare's list prices × 3 |
+| Balance | Top up with `POST /api/balance` (x402). Making or resuming a paid view takes at least $1. A view is paused at $0 and resumes when topped up |
+
+For now the hosted service runs on the free tier only. A publish past the allowance waits for next month (`402`
+without a price), and Fangorn takes no payment for infrastructure. Sales of your views are separate and use real
+USDC today ([Price a view](/pricing)).
+
+## What a view costs to run
+
+An idle view still runs every minute: about 43,000 runs a month. That, not storage or embedding, is most of its cost.
+The rest is per use: requests, records embedded (about $4 per million), rows read and written, and its database's
+size. [`GET /api/rates`](/reference/http#plans-and-rates) has the unit prices.
+
+## Hard limits
+
+| | |
+|---|---|
+| Records in one commit | 500 |
+| Commits in one transaction | 50 |
+| A file | 5 MB (via `/api/publish`) |
+| Rules in a view's `follow` | 50 |
+| View name | lowercase letters, digits and dashes, up to 50 |
+| A view's `instructions` | 4,000 characters (500 for `description` from an agent) |
+| Search results (`k`) | 50 |
+| `read` without an `id` | the first 100 records |
+| A forwarded `call` | 25 s, 60,000 characters |
+| A per-call price | $0.001 to $100 (from an agent); any `$` amount with up to six decimals (over HTTP) |

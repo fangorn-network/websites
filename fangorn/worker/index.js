@@ -64,7 +64,7 @@ import { deployedNetwork } from '@fangorn-network/westmarch/core/network';
 import { grants, appOf, reposOf, perDayOf, updateFor, allows, scopesOf, grantView, SITE_AUD, MAX_BATCH } from './grants.js';
 import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy.js';
 import { apps, route as appsRoute, viewLimits } from './apps.js';
-import { publish, mcpPublish, receiptOf, personalName, personalConfig, ensurePersonal, addPrivateRepo, removePrivateRepo, privateReposOf } from './gateway.js';
+import { publish, mcpPublish, receiptOf, personalName, ensurePersonal, addPrivateRepo, removePrivateRepo, privateReposOf } from './gateway.js';
 import { meter, usd } from './meter.js';
 import { tiers, setTiers, describe } from '../src/tiers.js';
 import { billAll, ratesOf, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS } from './billing.js';

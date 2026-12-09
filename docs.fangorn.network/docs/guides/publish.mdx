@@ -1,0 +1,213 @@
+---
+title: Publish data
+slug: /publish
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+# Publish data
+
+## Records and repos
+
+A **record** is `{ id, type, payload }`:
+
+- `id` is unique within its repo. Publishing an `id` again replaces that record.
+- `type` is a short name you choose (`survey`, `note`, `track`). Views can document and check types.
+- `payload` is any JSON object. If the record has a file, `payload.src` is the file's CID and `payload.mime` its
+  media type. A file without `mime` is JSON.
+
+A **repo** is a named set of records owned by one publisher (a wallet address), written `publisher/repo`. Only the
+publisher's signature changes it. Each publish is one signed **commit**; the repo's latest commit is recorded on chain.
+How that works is in [Protocol: data model](/protocol/data-model).
+
+## Ways to publish
+
+| Way | Who signs | Who pays gas and storage | Use it for |
+|---|---|---|---|
+| [MCP `publish` tool](#from-an-agent) | your Fangorn wallet, through fangorn.network | Fangorn, within your tier | agents |
+| [`POST /api/publish`](#over-http) | your Fangorn wallet, through fangorn.network | Fangorn, within your tier | scripts, backends |
+| [logbook](#logbook) | your Fangorn wallet | Fangorn, within your tier | logs and event streams |
+| [An app's `/publish`, per-app grant](#letting-your-users-publish) | each user's own wallet | the app | apps whose users publish |
+| [SDK or CLI](#with-the-sdk-or-cli) | a key you hold | you | full control, no account |
+
+Every way produces the same thing on chain: a commit signed by the publisher.
+
+### Where a publish goes
+
+Through fangorn.network, a publish has to land in a repo that something of yours hosts. `me` and any private repos
+you made with `create_repo` go to your personal app, a private view every account gets on first use (see
+[Private data](/private)). Any other repo goes through a view of yours that follows it.
+
+To start a new public repo, create a view that follows `<your address>/<repo>`, or add the repo to a view you already
+have, then publish into it. The repo exists from its first publish. A publish into a repo nothing of yours follows gets
+a `404` saying so. If several of your views follow the repo, pass `app` to pick one.
+
+## From an agent
+
+Add `https://fangorn.network/mcp` with your token ([Quickstart](/quickstart)), then ask in plain words. The `publish`
+tool takes:
+
+| Argument | |
+|---|---|
+| `repo` | Required. `me`, a private repo, or one a view of yours follows |
+| `record` | One record |
+| `records` | Many records in one commit, instead of `record` |
+| `file` | With one record: `{ json }` or `{ base64, mime }`, up to 5 MB. Becomes `payload.src` |
+| `pin` | Payload keys holding references to pin to their current versions ([below](#references-and-pins)) |
+| `app` | Which view relays it, when several follow the repo |
+| `payment` | A signed x402 payment, for a publish past your free tier |
+
+`delete` and `delete_repo` take records out. The full tool list is in the [MCP reference](/reference/mcp).
+
+## Over HTTP
+
+`POST https://fangorn.network/api/publish` with your token as `Authorization: Bearer fgn_g_…`. The body takes one of
+three shapes:
+
+```jsonc
+// One record, one commit. With an optional file.
+{ "repo": "kelp", "record": { "id": "s1", "type": "survey", "payload": { "site": "Point Lobos" } },
+  "file": { "base64": "iVBORw0…", "mime": "image/png" } }
+
+// Up to 500 records, one commit.
+{ "repo": "kelp", "records": [ { "id": "s1", "type": "survey", "payload": {} }, … ] }
+
+// Up to 50 repos, one commit each, in one transaction: all land or none do.
+{ "commits": [ { "repo": "kelp", "records": [ … ] }, { "repo": "kelp-photos", "records": [ … ] } ] }
+```
+
+The answer is the app's [`PublishResult`](/reference/view-api#publishresult) (record CIDs and the transaction hash),
+plus `via` (which view relayed it) and `usage`. It returns once the commit is read back from the chain, and the view is
+asked to index it straight away, so it's searchable within seconds.
+
+### Deleting
+
+Deleting is a commit too. Beside `records`, or in their place:
+
+- `deletes: ["s1", "s2"]` takes those records out.
+- `replace: true` takes out everything the commit doesn't put. Alone, it empties the repo.
+
+The answer lists `deleted`: the ids the repo held. A deleted record leaves the repo's current state and every index.
+Earlier commits stay on IPFS and the chain, so anyone with an old CID can still fetch it.
+
+### Files
+
+Send a file with one record as `file`: `{ "json": … }` (stored as JSON) or `{ "base64": "…", "mime": "…" }`, up to
+5 MB decoded. It's uploaded first; its CID becomes `payload.src` and its type `payload.mime`. Files are served at
+`https://ipfs-test.fangorn.network/ipfs/<src>`, or through a view's `/file/{publisher}/{repo}/{id}`.
+
+### References and pins
+
+A payload can point at other records: `{ "publisher"?: "0x…", "repo"?: "…", "id": "…" }`. List the payload keys that
+hold references in `pin`, and each one is replaced by the record's current version (`{ publisher, repo, id, cid,
+type }`) at publish time. The reference then always names exactly what you saw.
+
+```json
+{ "repo": "remixes", "record": { "id": "cubes", "type": "game", "payload": { "parent": { "id": "cube" } } }, "pin": ["parent"] }
+```
+
+### Errors and limits
+
+| Status | Means |
+|---|---|
+| `400` | Malformed body, a type the view doesn't take, a file over 5 MB |
+| `401` | No token, or not a Fangorn token |
+| `402` | Past the free tier: the answer and its `PAYMENT-REQUIRED` header say what this publish costs ([Pricing and limits](/reference/limits)) |
+| `403` | The token's scopes don't cover this repo |
+| `404` | Nothing of yours follows the repo: create a view that does |
+| `422` | The view's checks refused the record; `error` says why |
+| `502` | Storage, signing or the chain failed. Safe to retry |
+
+## logbook
+
+[`@fangorn-network/logbook`](https://www.npmjs.com/package/@fangorn-network/logbook) queues records and publishes
+them in batches: one commit per repo per flush, every minute by default.
+
+```js
+import { logbook } from "@fangorn-network/logbook";
+
+const lb = logbook({ app: "https://fangorn.network/apps/my-logs-sepolia", token: process.env.FANGORN_TOKEN });
+lb.log("my-logs", { level: "info", msg: "deployed" });         // type "event", a time-ordered id
+lb.log("my-logs", alert, { id: alert.id, type: "alert" });      // logging an id again replaces its record
+await lb.close();                                               // flush now
+```
+
+- `app` is the view that takes the publishes. With a Fangorn token, use its `https://fangorn.network/apps/<name>`
+  address (a view's own hostname doesn't take Fangorn tokens). With the view's per-app grant, either address works.
+- `every` is the flush interval in ms (default 60000; `0` flushes only when you call it). A failed flush keeps its
+  records queued, in order.
+
+Polling a JSON source into a repo:
+
+```js
+import { poll } from "@fangorn-network/logbook/sources";
+poll(lb, { url: "https://api.weather.gov/alerts/active", repo: "lb-nws-alerts", items: "features", id: (f) => f.properties.id });
+```
+
+An item seen again with the same `id` replaces its record; an unchanged one is skipped.
+
+## Letting your users publish
+
+If you build an app where other people publish into their own repos, each person connects once, and your app
+publishes for them without holding their keys:
+
+1. Your view's `/api.json` has a `connect` URL (on fangorn.network, `#/connect?app=…&repos=…`).
+2. The person opens it, signs in and approves. They get a **grant**: a token for your app, for those repos, with a
+   daily signature cap.
+3. Your app calls its own `POST /publish` (or the MCP `publish` tool) with that grant as the bearer. The view builds the
+   commit, fangorn.network signs it with the person's wallet, and the view relays it and pays the gas.
+
+The records are theirs: signed by their wallet, in their repo. Your view follows the repo name across every publisher
+who connects. A repo name ending in `*` in the view's config (`lb-*`) covers every repo with that prefix.
+
+## With the SDK or CLI
+
+The SDK talks to the chain and IPFS with no Fangorn service in between. You hold the key and pay the gas.
+
+<Tabs groupId="sdk">
+<TabItem value="cli" label="CLI">
+
+```bash
+npm i -g @fangorn-network/sdk
+fangorn init                 # network, wallet key, storage
+fangorn repo init kelp       # create the repo on chain
+fangorn add ./surveys        # stage files
+fangorn rm s0                # stage a delete, by id
+fangorn status               # local vs on-chain tip, and what's staged
+fangorn commit               # build the commit on IPFS (no chain)
+fangorn push                 # move the head on chain
+```
+
+`add` turns files into records:
+
+| File | Records |
+|---|---|
+| `.csv`, `.jsonl`/`.ndjson`, `.json` array | One per row. `id` from the `id` column (`--id-column`), else `path#row`. Type from the file name |
+| `.json` object | One record, `id` = its path |
+| `.json` with `records`/`deletes` | Passed through as is |
+| Other text (`.txt`, `.md`, …) | One record, type `file`, payload `{ path, text }` |
+| Binary | Skipped |
+
+</TabItem>
+<TabItem value="sdk" label="SDK">
+
+```ts
+import { Fangorn } from "@fangorn-network/sdk";
+
+const fangorn = Fangorn.create({
+  privateKey: process.env.ETH_PRIVATE_KEY as `0x${string}`,
+  storage: { signedUrl: {} }, // hosted uploads on Base Sepolia; or { pinata: { jwt, gateway } }
+});
+
+await fangorn.initRepo("kelp"); // idempotent
+await fangorn.uploadBatch("kelp", [
+  { id: "s1", type: "survey", payload: { site: "Point Lobos", urchins: 14 } },
+], ["s0"]); // puts, then deletes: one commit, pushed
+```
+
+</TabItem>
+</Tabs>
+
+A repo published this way is like any other: the registry lists it, and any view can follow it. The full SDK and CLI
+API is in the [SDK reference](/reference/sdk).

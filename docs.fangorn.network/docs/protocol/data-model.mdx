@@ -1,0 +1,111 @@
+---
+title: Data model
+---
+
+# Data model
+
+Everything on Fangorn is an [IPLD](https://ipld.io) graph: canonical DAG-CBOR blocks, each named by the SHA-256 of its
+bytes (CIDv1). A repo is one such graph that only its publisher extends. The chain records one name per repo, its
+**head**; everything else is reached from there and checked by hash on the way.
+
+```mermaid
+flowchart LR
+  H["head (on chain)"] --> C1["commit n<br/>{ epoch, parent, diff, root, repo, car }"]
+  C1 -->|parent| C0["commit n-1"]
+  C0 -->|parent| CX["…"]
+  C1 -->|root| M["MST node"]
+  M --> M2["MST node"]
+  M --> R1["record<br/>{ id, type, payload }"]
+  M2 --> R2["record"]
+  C1 -->|diff| D["MST of changes<br/>id → record CID | null"]
+  C1 -->|car| CAR["CAR file<br/>every new block"]
+  R1 -. "payload.src" .-> F["file (raw CID)"]
+```
+
+## Blocks
+
+| Block | Shape | |
+|---|---|---|
+| **record** | `{ id, type, payload }` | One version of an entity. `id` is repeated inside so a record can't be filed under another key |
+| **MST node** | `{ level, left, entries: [{ key, value, right }] }` | A node of a Merkle Search Tree over record ids |
+| **commit** | `{ epoch, parent, diff, root, repo, car }` | One event in the repo's clock |
+| **file** | raw bytes | What a record's `payload.src` names |
+
+Encoding is strict: minimal encodings and sorted map keys, so a block has exactly one accepted byte form and identical
+content always gets the identical CID. That's what lets unchanged records and subtrees be shared across commits, and
+never uploaded twice.
+
+Record ids are printable ASCII, up to 256 characters, so string order is byte order in every implementation. Repo
+names are up to 256 characters.
+
+## Repos are Merkle clocks
+
+A repo is `(publisher, name)`. Its history is a chain of **commits**, each linking its parent: a single-writer
+[Merkle clock](https://research.protocol.ai/publications/merkle-crdts-merkle-dags-meet-crdts/psaras2020.pdf). A commit
+carries:
+
+| Field | |
+|---|---|
+| `epoch` | The hour it was made: `floor(unix seconds / 3600)` |
+| `parent` | The previous commit, or null for the first |
+| `diff` | An MST of what changed: id → the new record's CID, or null for a delete |
+| `root` | The MST root of the resulting state |
+| `repo` | The repo's name (on chain it appears only as `keccak256(name)`) |
+| `car` | The CID of a CAR file holding every block this commit introduced |
+
+So from a head you can get the repo's history two ways: as a sequence of changes, by walking the diffs, or as the full
+state at any step, by opening that commit's root. Neither needs the other replayed first.
+
+A commit is **well-formed** if `root` is what applying `diff` to the parent's state gives. The registry never fetches
+commits, so it never checks this; a malformed commit only harms its own repo, and anyone can prove it with three tree
+openings.
+
+### Replacing and deleting
+
+Within a repo, `id` is unique. Publishing an `id` again replaces it, and deleting removes it from the state. Old
+commits still name old records, so a deleted record is gone from the current state but still reachable through
+history.
+
+## Merkle Search Trees
+
+A repo's state is a [Merkle Search Tree](https://inria.hal.science/hal-02303490) (MST): a search tree whose shape is a
+function of its keys alone. A key's level is the number of leading zero bits of `sha256(key)`, divided by 4, so the
+expected fanout is 16.
+
+The same set of records always gives the same root, whoever builds it and in whatever order, and readers reject any
+tree that isn't the canonical one. Two states that differ in Δ keys have trees that differ in at most 2Δ(h+1) nodes,
+and a commit uploads only those. Reading one record means fetching one path from the root, each node checked by
+hash.
+
+The keys are chosen by the publisher alone, so a publisher who grinds them only slows their own repo.
+
+## Storage: CARs and checkpoints
+
+Each commit's new blocks travel as one [CAR](https://ipld.io/specs/transport/car/) file. The commit block itself is
+stored outside the CAR, individually addressable, so a reader goes head → commit → CAR with no lookups in between.
+
+Every 100 positions, a commit's CAR holds the whole state, so a cold read walks back at most 100 CARs.
+
+Blocks live on IPFS, pinned by whoever publishes (on the hosted service, Fangorn's Pinata). Hosts are untrusted: every
+fetched block is checked against its CID. A host can refuse to serve, which makes a read fail; it can't make it return
+something else.
+
+## References between records
+
+A payload can point at other records. The SDK's `Ref` has three forms:
+
+| Ref | Names | Follows updates |
+|---|---|---|
+| `{ local: id }` | A record in the same repo's state | yes |
+| `{ pinned: cid }` | One exact record version | no |
+| `{ stitch: { publisher, repo, pos, head, key? } }` | A record (or the commit itself) of any repo, at a position the registry's log can check | no |
+
+The hosted `/publish` `pin` option turns `{ publisher?, repo?, id }` into a pinned reference at publish time. Stitches
+are what views are made of: [Indexes and views](/protocol/indexes).
+
+## Sealed records
+
+Nothing here reads a payload. A sealed record's fields are ciphertexts, and its diffs, roots and commits are formed
+exactly as for plaintext. Ids, types, sizes and timing stay public. See [Sealed data](/protocol/sealing).
+
+Next: how heads get on chain, in [The registry](/protocol/registry).

@@ -1,0 +1,137 @@
+---
+title: System architecture
+sidebar_label: Architecture
+---
+
+# System architecture
+
+What runs where, who holds which key, and how a publish and a query travel. The protocol doesn't require any of the
+hosted parts, and you can replace each one by running the open code yourself.
+
+```mermaid
+flowchart TB
+  subgraph Clients
+    A[Agent / MCP client]
+    C[SDK, CLI, logbook, scripts]
+    B[Browser]
+  end
+  subgraph Hosted["Hosted (Cloudflare)"]
+    P["fangorn.network<br/>/api · /mcp · /publish · /apps/*"]
+    POOL["westmarch pool<br/>one Durable Object per view"]
+    REG["registry<br/>repos index, follows *"]
+    SW[storage worker]
+    GW[IPFS gateway]
+  end
+  subgraph Outside
+    PR["Privy<br/>email sign-in, embedded wallets"]
+    PI[Pinata / IPFS]
+    FAC[x402 facilitator]
+    CH[("DataRegistry<br/>Base Sepolia")]
+  end
+  A -->|MCP| P
+  A -->|MCP| POOL
+  C --> P
+  C -->|direct| CH
+  B --> P
+  P -->|"/mcp passthrough"| REG
+  P -->|"apps, publishes"| POOL
+  P -->|sign as the person| PR
+  POOL -->|"grant check, signatures"| P
+  POOL -->|updateBySig| CH
+  POOL & REG -->|update log| CH
+  POOL -->|upload| SW --> PI
+  POOL & REG -->|read blocks| GW --> PI
+  POOL -->|verify, settle sales| FAC
+```
+
+## The parts
+
+| Part | Runs | Does |
+|---|---|---|
+| **DataRegistry** | Base Sepolia (and Base, Arbitrum Sepolia) | Heads and the update log. The only authority |
+| **fangorn.network** | A Cloudflare Worker | Accounts, tokens, signing on people's wallets, `/api/publish` routing, metering, the unified `/mcp`, `/api/apps` |
+| **The pool** | A Cloudflare Worker, westmarch `src/pool` | Hosted views: one Durable Object each, with its own SQLite index, config, sealed gas key and minute alarm; a shared embedding cache |
+| **The registry** | A dedicated westmarch Worker with D1 | The repos index over every repo |
+| **Storage worker, gateway** | Cloudflare, in front of Pinata | Uploads and IPFS reads |
+| **Privy** | External | Email sign-in, an embedded wallet per person, server-side signing with Fangorn's key |
+| **Facilitator** | External ([PayAI](https://facilitator.payai.network)) | Verifies and settles x402 payments; pays settlement gas |
+
+## Keys and who holds them
+
+| Key | Held by | Signs |
+|---|---|---|
+| Your wallet | Privy (embedded), with Fangorn's authorization key as a signer limited to Fangorn head updates | Head updates for your repos, via `/api/sign`, when a grant allows |
+| Your own key (SDK) | You | Anything you sign yourself |
+| A view's gas key | The pool, sealed under its master key | Relayed transactions (it pays gas, never signs your updates) |
+| Repo keys of private views | The pool, wrapped under its master key | Nothing; they decrypt ([Sealed data](/protocol/sealing)) |
+| Fangorn tokens, grants | Only their hashes, in KV | Nothing: they authorize |
+
+A view never holds your wallet key. For each publish it builds the commit, gets your signature from fangorn.network
+(which checks the grant: which app, which repos, how many signatures today), and relays it.
+
+## A publish, end to end
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant P as fangorn.network
+  participant V as View (pool)
+  participant S as Storage
+  participant C as DataRegistry
+  A->>P: POST /api/publish (token)
+  P->>P: token → address; find the view that follows the repo; meter
+  P->>V: /publish with a one-call grant
+  V->>S: upload records, files, the CAR
+  V->>P: /api/sign (the head update)
+  P-->>V: signature, from the person's wallet
+  V->>C: updateBySig (view pays gas)
+  V->>C: read back the head
+  V-->>P: cids, txHash
+  P->>V: run now (index it)
+  P-->>A: result + via + usage
+```
+
+Publishing depends on fangorn.network being up (it signs). Search and reads don't.
+
+## A query
+
+A view's `/search` embeds the query with the same model it indexed with, then ranks its rows by vector similarity and
+BM25, merged. `get` and `/records/…` read live from the chain and IPFS, so they can be newer than the index. A paid
+route verifies the payment before running and settles after.
+
+## The MCP ladder
+
+| Level | Server | Tools | Auth |
+|---|---|---|---|
+| 0 | `fangorn.network/mcp` | the registry's, plus publish, private data, views | Fangorn token for its own tools |
+| 1 | the registry | `find`, `repo`, `read`, `tools`, `call` | none |
+| 2 | a view: `…/apps/<name>/mcp` | `search`, `gist`, `repos`, `get`, `publish`, and its own | grant for `publish`; x402 for priced tools; owner token if private |
+| 3 | any server a repo's card names | its own | its own |
+
+Agents move down the ladder: `find` a repo, read its card, then add the view, or reach it through `call` without
+adding it. Publishing happens at level 0, or at level 2 with a per-app grant.
+
+## Where data lives
+
+| Data | Authoritative | Copies |
+|---|---|---|
+| Heads, the update log | DataRegistry | every index's stitch |
+| Commits, records, files | IPFS | view indexes, edge caches |
+| Cards | wherever the `@card` record points | the registry |
+| Embeddings | each view's index | the shared cache |
+| View configs, owners | the pool | |
+| Accounts, wallets | Privy | |
+
+## Naming
+
+| Hostname | Serves |
+|---|---|
+| `fangorn.network` | the site, `/api`, `/mcp`; `/apps/<name>/…` proxies to the pool |
+| `<name>-sepolia.fangorn.network` | a view on Base Sepolia, when it has a hostname |
+| `<name>.fangorn.network` | a view on Base mainnet |
+| `registry-sepolia.fangorn.network` | the registry |
+| `ipfs-test.fangorn.network/ipfs/<cid>` | IPFS reads, every network |
+| `<chain>.storage-worker.fangorn.network` | uploads |
+
+The living architecture document, with costs and status, is
+[westmarch ARCHITECTURE.md](https://github.com/fangorn-network/westmarch/blob/main/ARCHITECTURE.md).

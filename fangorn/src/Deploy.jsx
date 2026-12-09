@@ -3,7 +3,7 @@ import landing from './Landing.module.css';
 import styles from './Deploy.module.css';
 import { useAuth } from './authContext';
 import { appOf, deployedName, NETWORKS } from './deploy';
-import { useApi } from './Apps';
+import { useApi } from './appsApi';
 
 /** "GET /search = $0.001" lines → { "GET /search": "$0.001" }, or undefined when there are none. */
 const pricesOf = (text) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   usePrivy,
   useLogin,
@@ -40,26 +40,28 @@ export function PrivyAuthBridge({ children }) {
   // Decide synchronously at the first ready render whether the session Privy
   // restored belongs to this tab. Doing it in render (not an effect) means a
   // stale session never reaches App as authenticated, so Home never flashes.
-  const decidedRef = useRef(false);
-  const staleRef = useRef(false);
-  if (ready && !decidedRef.current) {
-    decidedRef.current = true;
-    staleRef.current = authenticated && !sessionStorage.getItem(TAB_KEY);
+  const [stale, setStale] = useState(null); // null until Privy is ready and it's decided
+  let isStale = stale ?? false;
+  if (ready && stale === null) {
+    isStale = authenticated && !sessionStorage.getItem(TAB_KEY);
+    setStale(isStale);
+  } else if (stale && !authenticated) {
+    // The logout below landed: clear the latch so a fresh in-tab login is treated normally.
+    isStale = false;
+    setStale(false);
   }
-  const effectiveAuthenticated = authenticated && !staleRef.current;
+  const effectiveAuthenticated = authenticated && !isStale;
 
   useEffect(() => {
     if (!ready) return;
-    if (staleRef.current) {
-      // Tear the restored session down; clear the latch once logout lands so a
-      // fresh in-tab login is treated normally.
-      if (authenticated) logout();
-      else staleRef.current = false;
+    if (isStale) {
+      // Tear the restored session down (stale means authenticated: see above).
+      logout();
       return;
     }
     if (authenticated) sessionStorage.setItem(TAB_KEY, '1');
     else sessionStorage.removeItem(TAB_KEY);
-  }, [ready, authenticated, logout]);
+  }, [ready, authenticated, isStale, logout]);
 
   // The user's wallet: the one they signed in with, or the embedded wallet Privy
   // mints for an email login. Briefly null on that path while Privy creates it.

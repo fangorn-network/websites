@@ -1,0 +1,68 @@
+---
+title: Networks and endpoints
+---
+
+# Networks and endpoints
+
+## Hosted service
+
+| | Base Sepolia (live) |
+|---|---|
+| Site, HTTP API, MCP | `https://fangorn.network`, `/api/…`, `/mcp` |
+| Views | `https://fangorn.network/apps/<name>-sepolia` (or `https://<name>-sepolia.fangorn.network`) |
+| Registry | `https://registry-sepolia.fangorn.network` (also through `fangorn.network/mcp` and `/api/repos`) |
+| IPFS gateway | `https://ipfs-test.fangorn.network/ipfs/<cid>` |
+| Uploads | `https://base-sepolia.storage-worker.fangorn.network` |
+
+Repos and views live on Base Sepolia, so publishing costs no real gas. A view's name carries its network:
+`<name>-sepolia` on Base Sepolia, `<name>` on Base mainnet.
+
+Payments are real. Priced views are paid in USDC on Base mainnet (`eip155:8453`) over x402, `exact` scheme, through
+the [PayAI facilitator](https://facilitator.payai.network). Buyers need real USDC on Base; they don't need ETH.
+
+## Contracts
+
+| Network | Chain id | DataRegistry |
+|---|---|---|
+| Base Sepolia | 84532 | `0x0F3eb0E62CF610dbaC6B3aD4Bf4cE38Ab50EBCC5` |
+| Base | 8453 | `0x543D559Cf7583FE7003d4A19E26BF3A4DB75fbC8` |
+| Arbitrum Sepolia | 421614 | `0x44B5a9C43F5905699747e062A126a588816436C4` |
+| USDC (payments) | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
+
+Multicall3 (`0xcA11bde05977b3631167028862bE2a173976CA11`) batches many signed head updates into one transaction.
+
+The deployments share nothing: a repo on one network isn't visible on another. The DataRegistry holds every repo's
+head and the update log ([Protocol: registry](/protocol/registry)). Contract sources:
+[fangorn-network/contracts](https://github.com/fangorn-network/contracts).
+
+## SDK network configs
+
+| Export | Network | Default RPC | Storage worker |
+|---|---|---|---|
+| `BaseSepoliaConfig` (= `FangornConfig`) | Base Sepolia | `base-sepolia-rpc.publicnode.com` | `base-sepolia.storage-worker.fangorn.network` |
+| `ArbitrumSepoliaConfig` | Arbitrum Sepolia | `sepolia-rollup.arbitrum.io/rpc` | `arbitrum-sepolia.storage-worker.fangorn.network` |
+| `BaseConfig` | Base | `base-rpc.publicnode.com` | none: bring a Pinata JWT |
+
+All use the gateway `ipfs-test.fangorn.network`. `getNetwork("arbitrumSepolia")` looks one up by name; any other
+deployment (an anvil, a private chain) is a `NetworkConfig` you pass yourself.
+
+The official `sepolia.base.org` RPC caps `eth_getLogs` at 200 blocks, too few to scan the registry's history: each
+config's `logWindow` is the largest range it asks one RPC call for.
+
+## Agent cards
+
+| | |
+|---|---|
+| Repo extension URI | `https://fangorn.network/a2a/repo/v1` (`FANGORN_REPO_EXTENSION`) |
+| Card pointer record | `@card`, payload `{ url }` (`CARD_RECORD`) |
+| Hosted view cards | `https://fangorn.network/apps/<name>/.well-known/agent-card.json` |
+
+## Plugins
+
+From the `fangorn` marketplace in [westmarch](https://github.com/fangorn-network/westmarch)
+(`/plugin marketplace add fangorn-network/westmarch`):
+
+| Plugin | |
+|---|---|
+| `fangorn-index` | The MCP server `https://fangorn.network/mcp` (sends `Authorization: Bearer ${FANGORN_TOKEN}` when set) and a skill for finding and reading |
+| `fangorn-builder` | A skill for building apps on Fangorn |

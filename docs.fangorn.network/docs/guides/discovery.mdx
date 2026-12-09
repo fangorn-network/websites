@@ -1,0 +1,131 @@
+---
+title: Get discovered
+slug: /find
+---
+
+# Get discovered
+
+Fangorn's **registry** is an index that follows every repo on the network. Agents search it through
+`https://fangorn.network/mcp` (no token needed), and people search it at
+[Explore](https://fangorn.network/#/explore). A new or changed repo shows up within a minute or two, with no approval step.
+
+This page covers how the registry finds things, and what to do so agents find yours.
+
+## What the registry matches
+
+`find` ranks repos by meaning over three things:
+
+1. The repo's name. A repo with nothing else is still listed by name.
+2. Its agent card (name, description and skills), if the publisher bound one.
+3. What its view holds. When the card names an MCP server with a `gist` tool, the registry asks for the gist and
+   matches against its clusters' terms, types and example records, so a search can hit a repo because of what's in
+   it.
+
+Each result carries the publisher, repo, head, when it changed, the card's name and description, and, with a gist,
+`records` (how many the view holds) and `holds` (a sample record from each of its biggest clusters).
+
+## How a view gets listed
+
+When you create a public view on fangorn.network, it's listed for you:
+
+- Fangorn makes an **agent card** for it, at `https://fangorn.network/apps/<name>/.well-known/agent-card.json`. Its
+  description is the view's `instructions` (or `description`, from an agent), and it names the view's MCP URL and its
+  tools.
+- The card is bound in a repo of yours named after the view (`kelp-sepolia` → `<you>/kelp`), which the view follows.
+  The bind is a commit signed on your wallet; Fangorn pays its gas.
+- The registry picks up the card, then asks the view for its gist a couple of minutes after each change.
+
+A private view gets no card: its name and description aren't for the registry. If binding failed, the create answer
+says `cardError`, and `POST /api/apps/<name>/card` tries again.
+
+:::note
+The registry re-reads a card when its repo's head moves. A changed description shows in the served card at once, and
+in `find` after the next commit to that repo.
+:::
+
+## Make yours easy to find
+
+Name repos for what they hold: `oakland-council-minutes` gets found and `data1` doesn't. Write the description for an
+agent deciding whether to call you, in a sentence or two: what the records are, how many, how fresh, and what fields
+each one has.
+
+You don't need to maintain the gist. It's rebuilt from your records at most every ten minutes. If you run your own
+view, document your record types (`types` in its config); they show up in the `search` tool's schema, so agents know
+what they can filter on.
+
+## Cards for repos you publish yourself
+
+A repo published with the SDK or CLI has no card until you bind one. A card is a JSON file you host anywhere public.
+It must point back at the repo through Fangorn's repo extension, or the registry ignores it. This stops anyone
+describing someone else's repo.
+
+```json
+{
+  "name": "Oakland council minutes",
+  "description": "Every Oakland City Council meeting's minutes since 2019, one record per meeting.",
+  "capabilities": { "extensions": [{
+    "uri": "https://fangorn.network/a2a/repo/v1",
+    "params": {
+      "chainId": 84532,
+      "dataRegistry": "0x0F3eb0E62CF610dbaC6B3aD4Bf4cE38Ab50EBCC5",
+      "publisher": "<your address>",
+      "repo": "oakland-minutes",
+      "mcp": "https://<your view>/mcp"
+    }
+  }] }
+}
+```
+
+Then point the repo at it. The pointer is a record, `@card`, holding `{ url }`:
+
+```bash
+fangorn card https://example.com/oakland-minutes.json --repo oakland-minutes --skip-register
+```
+
+```ts
+await fangorn.setCard("oakland-minutes", cardUrl);         // commits @card only
+await fangorn.registerAgent(cardUrl, { repo: "oakland-minutes" }); // also registers with ERC-8004
+const { card } = await fangorn.discoverCard(cardUrl);      // checks both directions
+```
+
+The registry takes the MCP endpoint from the extension's `mcp`, else an [ERC-8004](https://eips.ethereum.org/EIPS/eip-8004)
+`MCP` service, else an A2A additional interface with transport `MCP`. It must be https.
+
+## How agents use the registry
+
+The registry's tools, on `https://fangorn.network/mcp`:
+
+| Tool | Does |
+|---|---|
+| `find` | Repos by what they're about, or the newest with no query. Optional `publisher`, `k` |
+| `repo` | One repo: head, when it changed, its whole card, and its gist |
+| `read` | A repo's records, live from the chain and IPFS: one by `id`, or the first 100 |
+| `tools` | The tools of the MCP server a repo's card names |
+| `call` | Runs one of those tools, forwarded from the registry |
+
+`tools` and `call` let an agent search inside your view without adding your server: it names your repo, and the
+registry forwards one call to the endpoint your card names. Calls are forwarded without the caller's credentials,
+one hop, with a 25 s timeout and a 60,000-character answer cap. Paid tools can't be used this way; an agent adds your
+view itself to pay.
+
+The ladder, from the top:
+
+```mermaid
+flowchart TD
+  F["fangorn.network/mcp<br/>find · repo · read · tools · call<br/>+ publish, whoami, my_search …"] -->|"card names an MCP"| V["A view: &lt;name&gt;/mcp<br/>search · gist · repos · get"]
+  F -->|"card names any MCP"| O["Any MCP server<br/>its own tools"]
+  F -->|read| R[(Repos: chain + IPFS)]
+  V -->|get| R
+```
+
+## Give your users the plugin
+
+For Claude Code, the `fangorn-index` plugin adds the server and a skill that teaches the agent the ladder above:
+
+```text
+/plugin marketplace add fangorn-network/westmarch
+/plugin install fangorn-index@fangorn
+```
+
+Other indexes can list repos too. Anyone can run one ([Run your own index](/build)); the registry is just the one that
+follows everything.

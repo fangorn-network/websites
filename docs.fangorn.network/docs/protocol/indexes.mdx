@@ -1,0 +1,106 @@
+---
+title: Indexes and views
+---
+
+# Indexes and views
+
+An index (a view, an app, the registry) holds no authority. It's a function of what's on chain and IPFS, so anyone can
+rebuild it and get the same answer. This page explains how an index is built and how to check one.
+
+## Stitches
+
+A **stitch** is one block recording the head of every repo an index follows:
+
+```
+stitch { parent, root, car, n, peaks, t }
+```
+
+`root` is a tree of `publisher/repo → head`. `n` and `peaks` say how much of the update log it folded in (the log's
+mountain-range state after those entries); `t` is the clock it read up to, where the next stitch resumes; `parent` is
+the previous stitch. An index's version **is** its stitch root.
+
+```mermaid
+flowchart LR
+  L["update log<br/>(chain)"] -->|"fold entries since last stitch,<br/>filtered by follow patterns"| S["stitch<br/>publisher/repo → head"]
+  S -->|"repos whose head moved"| D["read their diffs<br/>(IPFS)"]
+  D --> I[("index<br/>records · vectors · FTS")]
+  S -. "verifyStitch" .-> X["anyone: recompute and compare"]
+```
+
+**Following patterns** pick which repos a stitch covers: `publisher/repo`, `publisher/*`, `repo` (from anyone), or
+`prefix*`. Filtering happens on chain data alone, so following "every repo named `reviews`" picks up new publishers as
+they appear.
+
+```ts
+const stitch = await fangorn.restitch(["reviews", "0xabc…/*"], previous);
+const heads = await fangorn.stitchHeads(stitch);
+const ok = await fangorn.verifyStitch(stitch, ["reviews", "0xabc…/*"]); // recompute from the log
+```
+
+## How a view updates
+
+Every minute (an alarm in the pool, a cron on a Worker of its own):
+
+1. One log read asks whether any followed repo moved, filtered by repo name on chain.
+2. If one did, the indexer folds the log entries since its saved stitch into a new stitch.
+3. For each repo whose head moved, it walks from the old head to the new one and reads each commit's diff. The work
+   grows with the size of the change, whatever the size of the repo.
+4. Changed records are written to SQLite (D1 on a Worker), with full-text search, in one transaction with the new
+   stitch. Records land without vectors; up to 100 are embedded per run (EmbeddingGemma-300m, truncated to 256
+   dimensions, stored as int8). A shared cache means text another view already embedded costs nothing.
+5. If the view checks records ([View API: checks](/reference/view-api#checks)), only those that pass are served.
+
+Search is hybrid: a semantic ranking (cosine over the vectors) and a BM25 keyword ranking, merged by reciprocal rank.
+
+## Lenses and views, formally
+
+A **lens** is a selector (which repos and keys) and a deterministic function from that slice of the global state to a
+new state. Its **view** at a point in the log is that function applied to the slice. The input is named by one hash,
+the global root, so a view is a fact about it: "lens L at root Γ has view root R".
+
+A lens is **pointwise** when each output entry comes from exactly one input record (filters, validation by a predicate
+on one record, an index by a field, embeddings under a fixed model). Pointwise views follow diffs: a change to X records
+rewrites O(|X|) view entries, whatever the size of the view. Everything a westmarch view does is pointwise; joins and
+general aggregates aren't.
+
+## The gist
+
+A view's **gist** is its records clustered by meaning: spherical k-means over the same vectors search uses, with k =
+√(records/2) from 1 to 24. Each cluster has its size, share, cohesion, the words that set it apart (c-TF-IDF), its
+common types, and the three records nearest its centre. It answers "what's in here, and how much of each", which top-k
+search can't. It's remade at most every 10 minutes, and it's always free to read.
+
+## The registry is an index too
+
+Fangorn's registry is westmarch with `index: "repos"` and `follow: ["*"]`: one row per repo instead of per record.
+
+- Its stitch step only writes heads, so it absorbs any number of moved repos in a run.
+- When a head moves, it re-reads the repo's `@card` record and fetches the card (up to 64 KB). It keeps the card only
+  if the card's repo extension names that same publisher, repo, chain and registry.
+- If the card names an MCP server with a `gist` tool, it asks for the gist two minutes after the move (and again,
+  backing off, up to 8 times while the app hasn't remade it), keeps the clusters' terms, types and exemplar labels, and
+  matches `find` against them.
+
+So a repo is found by its name, by what its publisher says about it, and by what it holds.
+
+## Trusting an index
+
+| You can | How |
+|---|---|
+| Check a record an index returned | Read it from the head yourself (`read`, `fangorn read`); it's signed by its publisher |
+| Check what an index followed | `verifyStitch(stitch, patterns)` against the chain |
+| Check what it refused | A view's `/view.json` lists refused records and reasons; its checks are named by CID in `/api.json`, so you can rerun them |
+| Rebuild it | Run westmarch over the same config |
+
+An index can leave records out or serve a wrong record, and you can check for both against the chain. Two honest
+indexes over the same stitch and lens agree exactly.
+
+**Design, not built yet:** signed index claims ("lens L at Γ has root R") with fraud proofs for wrong pointwise claims,
+and exact, refutable search over the whole network. Both are in [Fangorn I](/protocol/papers), Appendices A and C.
+
+## Folds: state that isn't an index
+
+A stitch can feed any deterministic reducer. westmarch's `fold` computes shared app state as a pure
+reducer over the update log of the repos a set of patterns follows: resumable, and stoppable at a stitch so others can
+verify a checkpoint. Its `examples/game.js` plays a game where each player writes moves to their own repo and the board
+is a fold; a referee publishes a checkpoint (a stitch plus a state hash) that a spectator verifies without trusting it.

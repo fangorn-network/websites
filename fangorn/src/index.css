@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
-
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 /* Canopy: morning light through leaves. Misty green paper, forest ink, moss for
@@ -32,9 +30,9 @@
   --glass: rgba(255, 255, 255, 0.72);
   --glass-blur: blur(14px) saturate(140%);
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --mono: 'JetBrains Mono', monospace;
-  --sans: 'Figtree', system-ui, sans-serif;
-  --display: 'Bricolage Grotesque', 'Figtree', sans-serif;
+  --mono: 'JetBrains Mono Variable', monospace;
+  --sans: 'Figtree Variable', system-ui, sans-serif;
+  --display: 'Bricolage Grotesque Variable', 'Figtree Variable', sans-serif;
   color-scheme: light;
 }
 

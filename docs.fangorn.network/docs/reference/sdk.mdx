@@ -1,0 +1,148 @@
+---
+title: SDK and CLI
+---
+
+# SDK and CLI
+
+[`@fangorn-network/sdk`](https://www.npmjs.com/package/@fangorn-network/sdk) is the protocol client: it builds
+commits, signs head updates, reads repos and follows them, straight from the chain and IPFS. The `fangorn` CLI ships
+in the same package. Neither needs a Fangorn account.
+
+```bash
+npm i @fangorn-network/sdk        # library
+npm i -g @fangorn-network/sdk     # the fangorn CLI
+```
+
+Source and the full guide: [github.com/fangorn-network/fangorn](https://github.com/fangorn-network/fangorn)
+(`docs/GUIDE.md`).
+
+## Create a client
+
+`Fangorn.create` is synchronous. Give it a `privateKey` or your own viem `walletClient`, and storage:
+
+```ts
+import { Fangorn, BaseSepoliaConfig } from "@fangorn-network/sdk";
+
+const fangorn = Fangorn.create({
+  privateKey: "0x…",
+  storage: { signedUrl: {} },   // see Storage
+  config: BaseSepoliaConfig,    // the default; also ArbitrumSepoliaConfig, BaseConfig, or your own NetworkConfig
+});
+```
+
+Reading signs nothing, so any key works for a read-only client.
+
+### Storage
+
+| `storage` | |
+|---|---|
+| `{ signedUrl: {} }` | Hosted uploads through the network's storage worker. No JWT. A testnet convenience: files may be unpinned without notice |
+| `{ pinata: { jwt, gateway } }` | Your own Pinata account |
+| `{ backend }` | Any `MetadataStorage` implementation. It never needs to understand IPLD |
+
+Each commit stores one CAR file of new blocks plus one commit block. Blocks are content addressed, so an unchanged
+record is never uploaded twice.
+
+## Write
+
+| Method | |
+|---|---|
+| `initRepo(repo)` | Create the repo on chain with an empty first commit. Idempotent |
+| `commit({ repo, parent, records, deletes? })` | Build a commit on IPFS. No chain. → `{ commitCid, … }` |
+| `push(repo, commitCid)` | Move the on-chain head. Accepted only if the commit's parent is the current head |
+| `upload(repo, payload, type, id?)` | One record: commit and push |
+| `uploadBatch(repo, records, deletes?)` | Many records and deletes: one commit, pushed |
+| `signPush(repo, commitCid)` → `relayPush(signed)` | Sign the head update for someone else to submit and pay gas |
+| `setCard(repo, cardUrl)` | Commit the `@card` record pointing at an agent card |
+| `registerAgent(cardUrl, { repo })` | `setCard` plus an ERC-8004 registration |
+
+```ts
+await fangorn.initRepo("kelp");
+const tip = await fangorn.onChainTip(fangorn.getAddress(), "kelp");
+const c = await fangorn.commit({ repo: "kelp", parent: tip!, records: [{ id: "s1", type: "survey", payload: { urchins: 14 } }] });
+await fangorn.push("kelp", c.commitCid);
+```
+
+Pushes are compare-and-swap on the parent, like a git ref update. A commit also carries an **epoch** (the hour it was
+made); the registry refuses a push more than 24 epochs old (`EpochOutOfWindow`), so a delayed signed commit can't land
+a day later. See [Protocol: registry](/protocol/registry#epochs).
+
+## Read
+
+| Method | |
+|---|---|
+| `onChainTip(publisher, repo)` | The head commit CID, or null |
+| `readRepo(publisher, repo)` | → `{ tip, contents }`: every record, from the head |
+| `inspectRepo(repo)` | Your own repo's records |
+| `log(head)` | Async iterator over commits, newest first |
+| `show(commitCid)` | → `{ puts, deletes }`: what a commit changed |
+| `repos({ repo?, owner? })` | Every matching repo's latest head |
+| `cardOf(publisher, repo)` · `discoverCard(cardUrl)` | A repo's card URL; a card, checked in both directions |
+| `engine.readRecord(publisher, repo, id)` | One record's current version |
+| `engine.listRepo(publisher, repo)` | Every record |
+| `engine.repoDiff(oldRoot, newRoot)` | Net change between two states |
+
+## Follow
+
+| Method | |
+|---|---|
+| `subscribe({ repo, owner, fromBlock?, signal? })` | Async iterator of changes to one repo: `{ commitCid, oldRoot, newRoot, blockNumber, puts, deletes }` |
+| `subscribeAll({ repo?, owner? })` | Every publisher's `repo`, or every repo of one `owner` |
+| `feed()` | One shared stream for many consumers |
+
+`subscribe` reads the repo's timeline from the registry contract's update log and diffs each new head against the
+last: one CAR fetch per push. Persist `blockNumber` to resume.
+
+## Stitches
+
+| Method | |
+|---|---|
+| `restitch(patterns, prev?)` | One block naming the head of every repo the patterns match, folded from the update log → its CID |
+| `readStitch(stitch)` · `stitchHeads(stitch)` | What a stitch holds |
+| `verifyStitch(stitch, patterns)` | Recompute and compare: is this stitch true? |
+| `stitchTo(publisher, repo, key?)` · `checkStitch(s)` | A reference to one repo event (or record), and its check |
+
+Patterns are `publisher/repo`, `publisher/*`, `repo`, or `prefix*`. See [Protocol: indexes](/protocol/indexes).
+
+## CLI
+
+`fangorn init` writes `~/.fangorn/config.json` (network, key, storage). A repo you track lives in `./.fangorn/`: just
+a HEAD ref and a staging area, since commits live in IPFS.
+
+| Command | |
+|---|---|
+| `fangorn init` | Configure network, wallet key, storage |
+| `fangorn wallet show [--reveal]` | Address, balance, network |
+| `fangorn repo init <repo>` | Create on chain and track here |
+| `fangorn add <paths…> [--type t] [--id-column c]` | Stage files as records |
+| `fangorn rm <id…>` | Stage deletes |
+| `fangorn status` | Local vs on-chain tip, and what's staged |
+| `fangorn commit [file] [--replace]` | Commit what's staged (or a `{ records, deletes }` file) |
+| `fangorn push [--force]` | Move the on-chain head |
+| `fangorn log [-n 5]` · `fangorn show [cid]` | History; one commit's diff |
+| `fangorn read <repo> [--owner 0x…] [--pretty]` | Every record, as JSON |
+| `fangorn clone <owner> <repo> [--dir d]` | Track someone's repo locally |
+| `fangorn subscribe [repo] [--owner 0x…] [--all] [--from-block n]` | Stream changes as JSON lines |
+| `fangorn card <url> [--repo r] [--skip-register]` | Bind an agent card |
+| `fangorn stitch <patterns…> [--from stitch]` | Make or update a stitch |
+| `fangorn reset` | Reset local tracking |
+
+Environment variables override the config: `ETH_PRIVATE_KEY`, `PINATA_JWT`, `PINATA_GATEWAY`,
+`SIGNED_URL_WORKER_URL`, `CHAIN_NAME` (`baseSepolia`, `arbitrumSepolia`, `base`), and for a local or private
+deployment `FANGORN_RPC_URL`, `FANGORN_DATA_REGISTRY`, `FANGORN_LOG_WINDOW`.
+
+## Sealed fields
+
+Records, ids and types are always public. A field's value can be sealed with `sealSelf`, using a key derived from
+your own 32-byte secret (`self-hkdf-v1`), and opened with `unsealSelf`. No server is involved.
+
+Private views on fangorn.network seal data with the SDK's per-record key derivation, with the pool holding the repo
+key. See [Private data](/private) and [Protocol: sealed data](/protocol/sealing).
+
+## Errors worth knowing
+
+| Error | Means |
+|---|---|
+| `EpochOutOfWindow` | The commit is over 24 hours old, or from the future: commit again |
+| A push that isn't a fast-forward | Someone (or another process of yours) pushed first: rebuild on the new head, or `--force` |
+| A rate-limited RPC | Public RPCs cap log ranges and request rates; each network config's `logWindow` is the largest log range it asks for |

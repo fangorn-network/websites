@@ -64,7 +64,7 @@ export const decodeUpdates = (raw) => parseEventLogs({ abi: UPDATED, logs: raw.m
 /** Fangorn's registry (this site's /api/repos → registry-sepolia), as it answers, or null when it doesn't. */
 const registry = (params) => fetch(`/api/repos?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(10_000) })
   .then((r) => (r.ok ? r.json() : null)).catch(() => null);
-const listingOf = (r) => ({ name: r.name, description: r.description, publisher: r.publisher, repo: r.repo, head: r.head, card: r.card_url, updated: r.updated });
+const listingOf = (r) => ({ name: r.name, description: r.description, publisher: r.publisher, repo: r.repo, head: r.head, card: r.card_url, updated: r.updated, records: r.records, holds: r.holds });
 
 /**
  * The publisher's repos on `nets`, newest update first: [{ repo, net, head, updated, listing }],
@@ -408,3 +408,6 @@ export function usePublisher(address, net = DEFAULT_NET) {
 
   return { repos, error, refresh };
 }
+
+// #/account/data/<net>/<repo>: one of your repos, opened. Bare: your account, on `me`.
+export const dataHref = (r) => (r ? `#/account/data/${r.net}/${encodeURIComponent(r.repo)}` : '#/account');

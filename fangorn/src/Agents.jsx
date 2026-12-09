@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { useAuth } from './authContext';
 import { ensureSigner } from './signer';
-import { useApi } from './Apps';
-import { CLIENTS, Mark, SITE, SITE_MCP } from './clients';
+import { useApi } from './appsApi';
+import { CLIENTS, SITE_MCP } from './clients';
+import { Mark } from './Mark';
 import { Cmd } from './Cmd';
 import styles from './Home.module.css';
 
@@ -11,12 +12,10 @@ import styles from './Home.module.css';
 // agent never breaks the first. Every token works on the site's MCP server (worker/mcp.js: my_search, my_get, publish,
 // create_app…) and on your private view's own MCP. "Everything" is the agent preset (me, publish, apps); "Your data" is me.
 
-export { SITE, SITE_MCP };
-
 // Every harness that can send a bearer (src/clients.jsx), as the dialog's choices.
 const TOKEN_CLIENTS = CLIENTS.filter((c) => c.token !== false);
 
-export const ACCESS = [
+const ACCESS = [
   ['agent', 'Everything', 'Read and add to your data, and make and change views'],
   ['data', 'Your data only', 'Read and add to your data; no views'],
 ];
@@ -51,7 +50,8 @@ function Choices({ value, onChange, label }) {
   );
 }
 
-function ConnectDialog({ onClose, onMade }) {
+/** The New token dialog. onMade: a token was created. */
+export function ConnectDialog({ onClose, onMade }) {
   const { signers } = useAuth();
   const api = useApi();
   const [client, setClient] = useState('claude-code');
@@ -106,12 +106,6 @@ function ConnectDialog({ onClose, onMade }) {
       </>}
     </Modal>
   );
-}
-
-/** The New token dialog, opened from anywhere on the page: { open, close, dialog }. onMade: a token was made. */
-export function useNewToken(onMade) {
-  const [open, setOpen] = useState(false);
-  return { open: () => setOpen(true), dialog: open && <ConnectDialog onClose={() => setOpen(false)} onMade={onMade} /> };
 }
 
 export function Tokens({ tick = 0, onNew }) {

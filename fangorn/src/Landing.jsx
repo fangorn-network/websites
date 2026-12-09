@@ -1,23 +1,86 @@
 import { CopyButton } from './CopyButton';
 import styles from './Landing.module.css';
+import Cartridge from './Cartridge';
 import { useAuth } from './authContext';
 import { useEffect, useState } from 'react';
-import { EXPLORE_URL } from './account';
-import { CLIENTS, Mark, SITE_MCP } from './clients';
+import { EXPLORE_URL, repoHref, useListings } from './account';
+import { CLIENTS, DEPLOYED, SITE_MCP } from './clients';
+import { Mark } from './Mark';
+import { DEFAULT_NET } from './fangorn';
 import { TIERS, describe, sizeOf } from './tiers';
 import { estimate } from './estimate';
 
-const CLI = `npm i -g @fangorn-network/sdk
-fangorn init
-fangorn repo init my-data
-fangorn add ./my-files
-fangorn commit
-fangorn push`;
+const NET_SUFFIX = DEFAULT_NET === 'base' ? '' : '-sepolia';
+// An example address: always the deployed site's, also under `npm run local`.
+// Where every view's MCP is served (worker/apps.js).
+const VIEW_URL = `${DEPLOYED.replace(/^https:\/\//, '')}/apps/<name>${NET_SUFFIX}/mcp`;
+const EXAMPLE_MCP = `${DEPLOYED}/apps/kelp-surveys${NET_SUFFIX}/mcp`;
+
+// The three ways in. Each is the real thing: the command, the prompt, the script (worker/mcp.js: whoami, create_app, publish).
+// Agents that can send a token (clients.jsx: `token: false` can't).
+const WITH_TOKEN = CLIENTS.filter((c) => c.token !== false);
+// Reading needs no token: the site's MCP searches the registry and calls public views unauthenticated (worker/mcp.js).
+const READ_PROMPT = 'Find a view on Fangorn about MCP servers and show me what’s in it.';
+const PROMPT = 'Create a public view on Fangorn called "Kelp surveys" from the CSVs in ./surveys, one record per row. Price it at $0.01 a call.';
+const SCRIPT = `import { readFile } from 'node:fs/promises';
+
+const call = async (name, args = {}) => {
+  const res = await fetch('${SITE_MCP}', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: \`Bearer \${process.env.FANGORN_TOKEN}\` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  });
+  const { result } = await res.json();
+  if (result.isError) throw new Error(result.content[0].text);
+  return JSON.parse(result.content[0].text);
+};
+
+const rows = JSON.parse(await readFile('surveys.json', 'utf8'));
+const { address } = await call('whoami');
+
+const app = await call('create_app', {
+  name: 'Kelp surveys',
+  description: 'Kelp forest dive surveys: site, date, species counts.',
+  follow: [\`\${address}/kelp-surveys\`],
+  price: 0.01, // USD per call, settled in USDC over x402, to your wallet. Omit for a free view.
+});
+
+await call('publish', {
+  repo: 'kelp-surveys',
+  records: rows.map((row) => ({ id: String(row.id), type: 'survey', payload: row })),
+});
+
+console.log(app.mcp); // ${EXAMPLE_MCP}`;
+
+const WAYS = [
+  { key: 'agent', name: 'From your agent' },
+  { key: 'script', name: 'In 30 lines of code' },
+  { key: 'browser', name: 'In the browser' },
+];
+
+// The tools every view's MCP exposes (westmarch src/indexer/mcp.js).
+const TOOLS = [
+  ['search', 'Hybrid retrieval over the records: embeddings and full text, ranked together. Semantic-only and lexical-only modes, and a filter on record type.'],
+  ['gist', 'The centroids of the embedding space: what the view holds, clustered, with each cluster’s size, distinguishing terms and exemplars. Always free, so an agent knows what it’s buying before it pays.'],
+  ['get', 'One record at its current version, with provenance: publisher, repo, CID, and the repo’s head on chain when it was read.'],
+  ['repos', 'The repos behind the view, and how many records each one holds.'],
+];
+
+// What it's built on. Each is true of every public repo (the SDK; westmarch README).
+const UNDER = [
+  ['Signed', 'Every record is signed by its publisher’s wallet. A reader verifies who published it without trusting Fangorn, or the view that served it.'],
+  ['Content addressed', 'Records and files live on IPFS, by CID. A hit carries its CID, so what an agent paid for is exactly what it can fetch and check.'],
+  ['Anchored', 'Each repo’s head is committed on Base. History is ordered and public, and nobody rewrites it quietly, us included.'],
+  ['Rebuildable', 'A view is an index over that history, nothing more. Anyone can rebuild it from the chain and IPFS, and you can run your own.'],
+];
 
 const QUESTIONS = [
-  ['Do I need a wallet?', 'You can browse without an account. When you sign in with email, Fangorn creates a wallet to sign your updates. You can also connect a wallet you already use.'],
-  ['Can I take something down?', 'You can remove records from the current version, but earlier versions may still be available on IPFS. Publish only what you are comfortable making public.'],
-  ['What happens if Fangorn goes away?', 'Fangorn searches an index of public repositories. Anyone can rebuild that index from the published history. Keep your own copy of anything you publish.'],
+  ['What data works?', 'Anything you can express as typed records: rows, documents, listings, logs, catalog entries. A record is JSON, and it can carry a file of up to 5 MB. The view embeds the text of your records, so descriptive payloads retrieve better.'],
+  ['How does payment work?', 'You set a price per call. A priced view answers an unpaid call with a 402, the caller signs a USDC payment over x402, and the call goes through. Settlement is peer to peer, straight to your wallet. Fangorn takes 0% of sales.'],
+  ['Can a view be private?', 'Yes. A private view is sealed: its records are encrypted, it stays out of the registry, and only your tokens open it. Put a price on one and a paid call gets that call’s answer, opened, and nothing else.'],
+  ['Do I need a wallet?', 'You need one, but you don’t need to bring one. Sign in with email and Fangorn creates an embedded wallet that signs your commits and receives your payments. Or connect your own.'],
+  ['Can I take something down?', 'You can delete records, and they leave search within moments. But public history is public: earlier commits stay on IPFS and on chain. Publish accordingly.'],
+  ['What if Fangorn goes away?', 'Your repos don’t. They are signed by you, stored on IPFS and anchored on Base, readable without us. Any index over them can be rebuilt from that history.'],
 ];
 
 function Command({ children, label }) {
@@ -75,18 +138,18 @@ function Estimator({ tiers }) {
         <div><dt>{e.paidViews ? `${e.paidViews} view${e.paidViews === 1 ? '' : 's'} past the ${f.views} free` : `Views (${f.views} free)`}</dt><dd>{money(e.views)}</dd></div>
         <div className={styles.estimateTotal}><dt>{e.free ? 'Free for now' : 'About, a month'}</dt><dd>{money(e.free ? 0 : e.total)}</dd></div>
       </dl>
-      {e.overViews && <p className={styles.cardBody}>More than {tiers.payg.views} views: <a className={styles.link} href="#contact">talk to us</a>.</p>}
+      {e.overViews && <p className={styles.cardBody}>More than {tiers.payg.views} views: <a className={styles.link} href="mailto:fangorn@fangorn.network">talk to us</a>.</p>}
       <p className={styles.cardBody}>An estimate. Views are billed for what they actually use.</p>
     </div>
   );
 }
 
-function Pricing() {
+export function Pricing() {
   const { tiers, lines, metered } = useTiers();
   return (
     <section className={styles.section} id="pricing">
-      <h2 className={styles.h2}>Pricing</h2>
-      <p className={styles.sectionSub}>Free to start. Searching public data is always free.</p>
+      <h1 className={styles.h2}>Pricing</h1>
+      <p className={styles.sectionSub}>Past the free tier, a view is metered. Fangorn takes 0% of sales.</p>
       <div className={styles.plans}>
         <article className={styles.card}>
           <h3 className={styles.cardTitle}>Free</h3>
@@ -127,66 +190,138 @@ function AgentSetup() {
   );
 }
 
-export default function Landing() {
-  const { authenticated } = useAuth();
+/** The three ways to create a view, one shown at a time. */
+function Start({ authenticated }) {
+  const [key, setKey] = useState(WAYS[0].key);
+  const [read, setRead] = useState(false);
+  const [agent, setAgent] = useState(WITH_TOKEN[0].key);
+  const clients = read ? CLIENTS : WITH_TOKEN;
+  const client = clients.find((c) => c.key === agent) ?? clients[0];
+  const token = <a className={styles.link} href="#/account">Create a token</a>;
+  return (
+    <div className={styles.start}>
+      <div className={styles.agentTabs} role="tablist" aria-label="How to start">
+        {WAYS.map((w) => (
+          <button key={w.key} type="button" role="tab" aria-selected={w.key === key} className={styles.agentTab} onClick={() => setKey(w.key)}>{w.name}</button>
+        ))}
+      </div>
+      {key === 'agent' && (
+        <div role="tabpanel" aria-label="From your agent">
+          <div className={styles.mode} role="radiogroup" aria-label="What your agent can do">
+            {[[false, 'Read and publish'], [true, 'Read only']].map(([v, label]) => (
+              <button key={label} type="button" role="radio" aria-checked={read === v} className={styles.modeBtn} onClick={() => setRead(v)}>{label}</button>
+            ))}
+          </div>
+          <ol className={styles.steps}>
+            <li>
+              <label className={styles.pick}>
+                <span>Add Fangorn to</span>
+                <select value={client.key} onChange={(e) => setAgent(e.target.value)} aria-label="Your agent">
+                  {clients.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+                </select>
+                <span className={styles.pickNote}>{read ? 'No token needed.' : token}</span>
+              </label>
+              {read && client.how && <p className={styles.pickHow}>{client.how}</p>}
+              <Command label="Copy">{read ? client.block(SITE_MCP) : client.block(SITE_MCP, '<your token>')}</Command>
+            </li>
+            <li>
+              <p>Ask.</p>
+              <Command label="Copy">{read ? READ_PROMPT : PROMPT}</Command>
+            </li>
+            <li>
+              {read ? (
+                <p>It finds views in the registry and reads them. No account.</p>
+              ) : (
+                <>
+                  <p>Get an MCP.</p>
+                  <div className={styles.result}><code>{EXAMPLE_MCP}</code></div>
+                </>
+              )}
+            </li>
+          </ol>
+        </div>
+      )}
+      {key === 'script' && (
+        <div className={styles.panel} role="tabpanel" aria-label="In 30 lines of code">
+          <Command label="Copy script">{SCRIPT}</Command>
+          <p className={styles.pickNote}>{token} for <code>FANGORN_TOKEN</code>.</p>
+        </div>
+      )}
+      {key === 'browser' && (
+        <ol className={styles.steps} role="tabpanel" aria-label="In the browser">
+          <li><p>Upload your files.</p></li>
+          <li><p>Create a view. Set a price.</p></li>
+          <li>
+            <p>Copy the MCP URL.</p>
+            <a href="#/account/data" className={styles.btnA}>{authenticated ? 'Your data' : 'Start free'}</a>
+          </li>
+        </ol>
+      )}
+    </div>
+  );
+}
 
+const ago = (iso) => {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (!Number.isFinite(s)) return '';
+  return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
+};
+
+/** What changed last: the registry lists repos newest update first. Nothing when it doesn't answer. */
+function Latest() {
+  const listings = useListings();
+  const latest = listings ? [...listings.values()].slice(0, 6) : [];
+  if (!latest.length) return null;
+  return (
+    <section className={styles.section} id="latest">
+      <div className={styles.headRow}>
+        <h2 className={styles.h2}>Latest updates</h2>
+        <a className={styles.link} href={EXPLORE_URL}>See all</a>
+      </div>
+      <div className={styles.live}>
+        {latest.map((l) => (
+          <a key={`${l.publisher}/${l.repo}`} className={styles.liveCard} href={repoHref(l.publisher, l.repo)}>
+            <span className={styles.when}>{ago(l.updated)}</span>
+            <h3 className={styles.cardTitle}>{l.name || l.repo}</h3>
+            {l.description && <p>{l.description}</p>}
+          </a>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** #/how: the detail the landing page leaves out. */
+export function How() {
   return (
     <main>
-      <section className={styles.hero}>
-        <h1 className={styles.h1}>Publish data people and AI agents can find.</h1>
-        <p className={styles.sub}>
-          Share files in a public repository, or search what others have published.
-          Every update is signed, so readers can verify who published it.
+      <section className={styles.section}>
+        <h1 className={styles.h2}>How it works</h1>
+        <p className={styles.sectionSub}>You publish records into a repo. A view indexes the repos it follows and serves them as an MCP.</p>
+        <h2 className={styles.h3}>The MCP exposes four tools</h2>
+        <dl className={styles.tools}>
+          {TOOLS.map(([name, does]) => <div key={name}><dt><code>{name}</code></dt><dd>{does}</dd></div>)}
+        </dl>
+      </section>
+
+      <section className={styles.section} id="underneath">
+        <h2 className={styles.h3}>What’s underneath</h2>
+        <dl className={styles.under}>
+          {UNDER.map(([name, does]) => <div key={name}><dt>{name}</dt><dd>{does}</dd></div>)}
+        </dl>
+      </section>
+
+      <section className={styles.section} id="agents">
+        <h2 className={styles.h3}>Fangorn is an MCP too</h2>
+        <p className={styles.sectionSub}>
+          <code>{SITE_MCP}</code>. Unauthenticated, it searches the registry and calls any public view.
+          With <a className={styles.link} href="#/account">a token</a>, it publishes and runs your views.
         </p>
-        <div className={styles.ctas}>
-          <a href={EXPLORE_URL} className={styles.btnA}>Explore data</a>
-          <a href="#/account/data" className={styles.btnB}>{authenticated ? 'Your data' : 'Publish data'}</a>
-        </div>
-        <p className={styles.heroNote}>Browsing is free and open to everyone.</p>
+        <AgentSetup />
       </section>
-
-      <section className={styles.section} id="start" aria-label="Getting started">
-        <div className={styles.doors}>
-          <article className={styles.door}>
-            <h2 className={styles.doorTitle}>Share a dataset</h2>
-            <p className={styles.doorBody}>
-              Sign in, choose a repository, and upload files. Share the repository’s public link while Fangorn adds it to search.
-            </p>
-            <p className={styles.cardBody}>
-              Browser publishing uses Base Sepolia, a test network. Published data is public and can remain accessible in older versions.
-            </p>
-          </article>
-          <article className={styles.door}>
-            <h2 className={styles.doorTitle}>Search from your agent</h2>
-            <p className={styles.doorBody}>
-              Connect an agent through MCP to search the same public repositories you see in Explore. Public search requires no API token.
-            </p>
-            <a className={styles.link} href="#agents">See agent setup</a>
-          </article>
-        </div>
-      </section>
-
-      <div className={styles.band}>
-        <section className={styles.section} id="agents">
-          <h2 className={styles.h2}>Set up an agent</h2>
-          <p className={styles.sectionSub}>
-            Fangorn is an MCP server at <code>{SITE_MCP}</code>. Pick your agent and add it. Searching public data needs no token.
-          </p>
-          <AgentSetup />
-          <div className={styles.detailList}>
-            <details>
-              <summary>Publish from an agent or terminal</summary>
-              <p><a className={styles.link} href="#/account">Make a token</a> in your account for your agent, or use the CLI with your own wallet and network fees.</p>
-              <Command label="Copy CLI commands">{CLI}</Command>
-            </details>
-          </div>
-        </section>
-      </div>
-
-      <Pricing />
 
       <section className={styles.section}>
-        <h2 className={styles.h2}>Frequently asked questions</h2>
+        <h2 className={styles.h3}>Questions</h2>
         <div className={styles.detailList}>
           {QUESTIONS.map(([question, answer]) => (
             <details key={question}>
@@ -194,17 +329,60 @@ export default function Landing() {
               <p>{answer}</p>
             </details>
           ))}
-          <details>
-            <summary>Can I build an app on this data?</summary>
-            <p>
-              You can build a search app from public repositories and serve it to agents at your own MCP address.
-              If you charge for reads, you receive 90% of each payment in USDC.
-            </p>
-            <p><a className={styles.link} href="https://docs.fangorn.network/build">Read the build guide</a></p>
-          </details>
         </div>
-        <p className={styles.contact} id="contact">Questions? <a className={styles.link} href="mailto:fangorn@fangorn.network">fangorn@fangorn.network</a></p>
+        <p className={styles.contact}><a className={styles.link} href="mailto:fangorn@fangorn.network">fangorn@fangorn.network</a></p>
       </section>
+    </main>
+  );
+}
+
+export default function Landing() {
+  const { authenticated } = useAuth();
+  const { tiers } = useTiers();
+  const f = tiers.free;
+
+  return (
+    <main>
+      <section className={styles.hero}>
+        <h1 className={styles.h1}>The gateway to the agentic web.</h1>
+        <p className={styles.sub}>Turn your data into an MCP, monetized.</p>
+        <div className={styles.ctas}>
+          <a href="#/account/data" className={styles.btnA}>{authenticated ? 'Your data' : 'Start free'}</a>
+          <a href={EXPLORE_URL} className={styles.btnB}>Explore the registry</a>
+        </div>
+        {DEFAULT_NET !== 'base' && <p className={styles.heroNote}>Testnet: Base Sepolia.</p>}
+        <div className={styles.heroCart}><Cartridge /></div>
+      </section>
+
+      <section className={styles.section} id="start" aria-label="Getting started">
+        <Start authenticated={authenticated} />
+      </section>
+
+      <section className={styles.section} id="get" aria-label="What a view is">
+        <div className={styles.gets}>
+          <article className={styles.card}>
+            <h2 className={styles.cardTitle}>A hosted MCP</h2>
+            <p className={styles.cardBody}>Nothing to deploy.</p>
+            <code className={styles.pattern}>{VIEW_URL}</code>
+          </article>
+          <article className={styles.card}>
+            <h2 className={styles.cardTitle}>Listed in the registry</h2>
+            <p className={styles.cardBody}>Agents find it and call it.</p>
+          </article>
+          <article className={styles.card}>
+            <h2 className={styles.cardTitle}>x402 on every call</h2>
+            <p className={styles.cardBody}>USDC, to your wallet. 0% fee.</p>
+          </article>
+        </div>
+        <p className={styles.trust}>
+          Signed records. Content addressed on IPFS. Anchored on Base.
+          {' '}<a className={styles.link} href="#/how">How it works</a>
+          {' · '}<a className={styles.link} href="#/pricing">Pricing</a>
+          {' · '}Free for {f.views} views
+        </p>
+      </section>
+
+      <Latest />
     </main>
   );
 }
