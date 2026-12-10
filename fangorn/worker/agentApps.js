@@ -1,12 +1,12 @@
 // Apps, made and run by an agent: MCP tools on fangorn.network/mcp (worker/mcp.js) over the same apps API the account page
 // uses (worker/apps.js), so the same policy holds: the free tier's limits, balances, agent cards. They need a
-// token that can do "Everything" (scope apps). An app's name in these tools is its pool name, as whoami lists it (<name>-sepolia).
+// token that can do "Everything" (scope apps). An app's name in these tools is its pool name, as whoami lists it (<name>-sepolia on Base Sepolia).
 //
 // ponytail: an agent can make an app that costs money without a human click. Fine on the free tier (staging); before
 // BILLING=metered with real payments, paid actions should come back as a link the person approves.
 
-/** Testnet only for now, as on the account page. */
-const NETWORK = 'baseSepolia';
+import { network } from './network.js';
+
 /** The routes a per-call price applies to, as the account page sets them (src/Apps.jsx PAID_ROUTES). */
 export const PAID_ROUTES = ['GET /search', 'POST /mcp/*', 'GET /view.json'];
 
@@ -86,7 +86,7 @@ export async function runAppTool(apps, owner, tool, args = {}) {
     const description = about(args.description);
     if (args.private != null && typeof args.private !== 'boolean') throw fail(400, 'private: true or false');
     const made = await apps.create(owner, {
-      name, title, network: NETWORK, follow: followOf(args.follow),
+      name, title, network: network(), follow: followOf(args.follow),
       ...(description && { instructions: description }), ...(args.price != null && { prices: pricesOf(args.price) }),
       ...(args.private && { private: true }),
     });

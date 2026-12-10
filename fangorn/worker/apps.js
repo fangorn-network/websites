@@ -35,6 +35,7 @@
 //     publisher's everything (<publisher>/*) goes to the pool as a pattern that skips it (POOL_ALL), and reads back as is.
 
 import { appOf, deployedName, followKind } from '../src/deploy.js';
+import { network as here } from './network.js';
 import { limits } from './meter.js';
 import { tiers } from '../src/tiers.js';
 import { freeOf } from './billing.js';
@@ -111,13 +112,13 @@ export function apps(ctx) {
       config.private = true;
     }
     const max = limits().publishesPerMonth;
-    const cardRepo = config.network === 'baseSepolia' && !short.startsWith('u-') ? `${owner.toLowerCase()}/${short}` : null;
+    const cardRepo = config.network === here() && !short.startsWith('u-') ? `${owner.toLowerCase()}/${short}` : null;
     if (cardRepo) {
       if (input.publishPerDay == null) config.publishPerDay = max;
       if (!config.follow.includes(cardRepo) && !config.follow.includes(`${owner.toLowerCase()}/*`)) config.follow = [...config.follow, cardRepo];
     }
     if ((config.publishPerDay ?? 0) > max) throw fail(403, `publishPerDay: up to ${max}`);
-    if (config.network === 'base' && config.publishPerDay) throw fail(403, 'publishing through an app on Base mainnet spends real gas: not open yet');
+    if (config.network === 'base' && here() !== 'base' && config.publishPerDay) throw fail(403, 'publishing through an app on Base mainnet spends real gas: not open yet');
     if (config.publishView) throw fail(403, 'publishView spends gas on every new root: not open yet');
     // Someone else's single named repo must exist already (a typo would index nothing). The owner's own may be new:
     // following it is how a repo starts (it exists from its first publish, through this app). Rules (a publisher's
@@ -227,9 +228,9 @@ export function apps(ctx) {
       if (action === 'card') {
         if (!ctx.bindCard) throw fail(503, 'agent cards are not set up here');
         // An app made before apps followed and relayed their card repo: its config again, which adds both.
-        if (!name.startsWith('u-') && s.config.network === 'baseSepolia') s = await this.update(owner, name, { follow: fromPoolFollow(s.config.follow) });
+        if (!name.startsWith('u-') && s.config.network === here()) s = await this.update(owner, name, { follow: fromPoolFollow(s.config.follow) });
         const card = await ctx.bindCard(s);
-        if (!card) throw fail(400, `${name} gets no agent card: only named apps on Base Sepolia do`);
+        if (!card) throw fail(400, `${name} gets no agent card: only named apps on this site's network do`);
         return { card };
       }
       if (action === 'resume' && await paid(owner, name)) await funded(owner, 'Resuming a view');

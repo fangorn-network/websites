@@ -40,7 +40,7 @@ function Account({ path }) {
       </main>
     );
   }
-  // Keyed by wallet so switching accounts fully remounts it. The account is testnet only, whatever the site shows.
+  // Keyed by wallet so switching accounts fully remounts it.
   return <Home key={user?.wallet?.address} path={path} />;
 }
 

@@ -53,7 +53,7 @@
 // Bindings: ASSETS; KV GRANTS and DEPLOYS; Durable Object METER (class Meter: each account's usage and balance); service
 // POOL (westmarch-pool). Vars: PRIVY_APP_ID, PAY_TO (Fangorn's treasury: pay-as-you-go payments and top-ups),
 // X402_NETWORK (default eip155:8453, Base), X402_FACILITATOR (default PayAI),
-// BASE_RPC_URL?, REGISTRY_URL?, DEPLOYMENT? (JSON: another deployment of Base Sepolia, e.g. a local sandbox chain).
+// BASE_RPC_URL?, REGISTRY_URL?, FANGORN_NETWORK? (baseSepolia, the default, or base), DEPLOYMENT? (JSON, over that network: e.g. its upload worker, a local sandbox chain).
 // Sandbox only (never production, only on localhost): SANDBOX_KEYS (JSON { name: private key }) signs in place of Privy,
 // and POST /api/dev/token { who } issues those names' Fangorn tokens. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY, POOL_ADMIN_TOKEN (the pool's ADMIN_TOKEN),
 // GITHUB_TOKEN (for /api/deploy).
@@ -66,6 +66,7 @@ import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy
 import { apps, route as appsRoute, viewLimits } from './apps.js';
 import { publish, mcpPublish, receiptOf, personalName, ensurePersonal, addPrivateRepo, removePrivateRepo, privateReposOf } from './gateway.js';
 import { meter, usd } from './meter.js';
+import { network, network as publishesOn, setNetwork } from './network.js';
 import { tiers, setTiers, describe } from '../src/tiers.js';
 import { billAll, ratesOf, MIN_TOP_UP, MAX_TOP_UP, TOP_UPS } from './billing.js';
 import { poolOf } from './pool.js';
@@ -92,7 +93,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 
 /** Each account's usage and balance (worker/meter.js), one per address. */
 export class Meter extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); setTiers(env.TIERS); this.m = meter(ctx.storage); }
+  constructor(ctx, env) { super(ctx, env); setTiers(env.TIERS); setNetwork(env.FANGORN_NETWORK); this.m = meter(ctx.storage); }
   state() { return this.m.state(); }
   reserve(n) { return this.m.reserve(n); }
   release(n) { return this.m.release(n); }
@@ -150,8 +151,8 @@ async function callerOf(req, env, scope) {
 /** Where the presets' tokens are good: fangorn.network itself, and the person's private personal app in the pool. */
 const presetAud = (address) => [SITE_AUD, `pool:${personalName(address)}`];
 
-/** The network /api/sign signs for: Base Sepolia, or another deployment of it (DEPLOYMENT, JSON, e.g. a local sandbox chain). */
-const signingNetwork = (env) => deployedNetwork('baseSepolia', env.DEPLOYMENT);
+/** The network /api/sign signs for: FANGORN_NETWORK's, with DEPLOYMENT (JSON: its upload worker, or a local sandbox chain) laid over it. */
+const signingNetwork = (env) => deployedNetwork(network(), env.DEPLOYMENT);
 
 /**
  * Sandbox signing, in place of Privy: SANDBOX_KEYS (JSON { name: private key }) signs for those addresses. Only when
@@ -418,7 +419,7 @@ async function health(env) {
     ok: true, service: 'fangorn-website', commit: env.BUILD_COMMIT ?? null, env: env.ENVIRONMENT ?? null,
     signer: env.PRIVY_APP_SECRET && env.PRIVY_PRIVATE_KEY ? 'privy' : env.SANDBOX_KEYS && env.ENVIRONMENT !== 'production' ? 'sandbox' : null,
     ...(env.DEPLOYMENT && { deployment: JSON.parse(env.DEPLOYMENT).rpcUrl ?? 'custom' }),
-    registry: env.REGISTRY_URL || REGISTRY, pool,
+    publishes: publishesOn(), registry: env.REGISTRY_URL || REGISTRY, pool,
     x402: { network, facilitator: fac, payTo: env.PAY_TO ?? null },
     configured: {
       privy: Boolean(env.PRIVY_APP_ID && env.PRIVY_APP_SECRET && env.PRIVY_PRIVATE_KEY), pool: Boolean(env.POOL && env.POOL_ADMIN_TOKEN),
@@ -453,7 +454,7 @@ async function registry(req, path, env) {
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url), path = url.pathname === '/publish' ? '/api/publish' : url.pathname;
-    try { setTiers(env.TIERS); } catch (e) { return json({ error: e.message }, 500); } // a typo in TIERS fails loudly, not as wrong limits
+    try { setTiers(env.TIERS); setNetwork(env.FANGORN_NETWORK); } catch (e) { return json({ error: e.message }, 500); } // a typo in TIERS fails loudly, not as wrong limits
     if (req.method === 'OPTIONS' && (path === '/mcp' || path.startsWith('/api/') || path.startsWith('/apps/'))) return new Response(null, { headers: CORS });
     try {
       if (path === '/api/repos' && req.method === 'GET') return registry(req, path, env);
@@ -512,5 +513,5 @@ export default {
       return await api(req, env, ctx, path);
     } catch (e) { return json({ error: e?.message ?? String(e), ...(e?.body && typeof e.body === 'object' ? e.body : {}) }, e?.status ?? 400); }
   },
-  async scheduled(_event, env, ctx) { setTiers(env.TIERS); ctx.waitUntil(billing(env)); },
+  async scheduled(_event, env, ctx) { setTiers(env.TIERS); setNetwork(env.FANGORN_NETWORK); ctx.waitUntil(billing(env)); },
 };
