@@ -11,13 +11,14 @@
 //   bindCard(…)                                    on create: commits the `@card` record through /api/publish's path,
 //                                                  signed on the owner's wallet, gas Fangorn's, not metered
 //
-// Only Base Sepolia apps: that's where relayed publishes go (the personal app).
+// Only apps on this deployment's network (worker/network.js): that's where relayed publishes go (the personal app).
 // ponytail: the registry re-reads a card when its repo's head moves, so a later title or instructions change shows
 // in the served card at once but in the registry only after the next commit to that repo.
 
 import { fromPoolFollow } from './apps.js';
 import { CARD_RECORD, FANGORN_REPO_EXTENSION } from '@fangorn-network/sdk';
 import { followKind } from '../src/deploy.js';
+import { network as here } from './network.js';
 
 export const CARD_PATH = '/.well-known/agent-card.json';
 const CARD_URL = /^\/apps\/([a-z0-9-]+)\/\.well-known\/agent-card\.json$/;
@@ -43,7 +44,7 @@ function followText(rule) {
  * { caip2, dataRegistryContractAddress } of the chain its card repo is on. → the card, or null for an app on another chain.
  */
 export function cardFor(s, { site, network }) {
-  if (s?.config?.network !== 'baseSepolia' || !s.owner || s.name.startsWith('u-')) return null;
+  if (s?.config?.network !== here() || !s.owner || s.name.startsWith('u-')) return null;
   const url = `${site}/apps/${s.name}`, follow = fromPoolFollow(s.config.follow ?? []);
   const title = s.config.name || s.name;
   const about = follow.map(followText).join(', ');
@@ -90,7 +91,7 @@ export function cardFor(s, { site, network }) {
  * → { repo, url, txHash } or null when the app gets no card (another chain).
  */
 export async function bindCard(s, { site, publish }) {
-  if (s?.config?.network !== 'baseSepolia' || s.name.startsWith('u-')) return null;
+  if (s?.config?.network !== here() || s.name.startsWith('u-')) return null;
   const repo = cardRepoOf(s.name), url = `${site}/apps/${s.name}${CARD_PATH}`;
   const res = await publish({ app: s.name, repo, record: { id: CARD_RECORD, type: 'card', payload: { url } } });
   const out = await res.json().catch(() => ({}));
@@ -105,7 +106,7 @@ export async function bindCard(s, { site, publish }) {
  * through the app itself, so this must run while it still exists. → { repo, txHash } or null when it had no card.
  */
 export async function unbindCard(s, { publish }) {
-  if (s?.config?.network !== 'baseSepolia' || s.name.startsWith('u-') || s.config.private) return null;
+  if (s?.config?.network !== here() || s.name.startsWith('u-') || s.config.private) return null;
   const repo = cardRepoOf(s.name);
   const res = await publish({ app: s.name, repo, record: { id: CARD_RECORD, type: 'card', payload: {} } });
   const out = await res.json().catch(() => ({}));

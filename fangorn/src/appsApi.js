@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from './authContext';
 import { followKind } from './deploy';
+import { DEFAULT_NET } from './fangorn';
 import { pay402, refusalOf } from './x402';
 import { truncate } from './format';
 
-const NET = 'baseSepolia';
+const NET = DEFAULT_NET; // the site's (VITE_NETWORK)
 // A follow entry: publisher/repo, the publisher lowercased (as the pool matches them).
 export const followOf = (publisher, repo) => `${publisher.toLowerCase()}/${repo}`;
 // An app name the pool takes: lowercase letters, numbers, dashes.

@@ -3,7 +3,7 @@ import { isAddress } from 'viem';
 import styles from './Home.module.css';
 import { CopyButton } from './CopyButton';
 import { EXPLORE_URL, readRepoPage, repoLink } from './account';
-import { NETWORKS } from './fangorn';
+import { DEFAULT_NET, NETWORKS } from './fangorn';
 import { truncate, explorer, formatBytes } from './format';
 import { AddToApp } from './Apps';
 
@@ -138,7 +138,7 @@ export default function RepoPage({ net, publisher, repo }) {
               </button>
             )}
             <CopyButton text={repoLink(publisher, repo, net)} label="Copy link" className={styles.ghostBtn} />
-            {net === 'baseSepolia' && <AddToApp publisher={publisher} repo={repo} />}
+            {net === DEFAULT_NET && <AddToApp publisher={publisher} repo={repo} />}
           </div>
         )}
       </header>

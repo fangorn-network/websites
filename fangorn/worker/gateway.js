@@ -11,7 +11,7 @@
 //      own /publish; it isn't taken here.
 //   2. Where: the apps that follow every repo in the call and publish (the pool's /_pool/routes, pooled or dedicated).
 //      `app` picks one; else their personal app if it takes them, else the first pooled, else the first dedicated. None:
-//      into `me`, their personal app (u-<address>, in the pool on Base Sepolia), made on first use; into any other repo,
+//      into `me`, their personal app (u-<address>, in the pool on this deployment's network), made on first use; into any other repo,
 //      a 404 saying to make an app that follows it. The personal app is the free, private one: it follows <address>/me
 //      and the private repos its owner made in it (addPrivateRepo: up to the tier's privateRepos), nothing else.
 //      A repo with an app of its own is indexed (and relayed) by that app.
@@ -25,6 +25,7 @@ import { usd, limits } from './meter.js';
 import { tiers } from '../src/tiers.js';
 import { allows, SITE_AUD } from './grants.js';
 import { deployedName } from '../src/deploy.js';
+import { network } from './network.js';
 
 const fail = (status, message, extra) => Object.assign(new Error(message), { status, ...extra });
 const MAX_COMMITS = 50;
@@ -34,9 +35,9 @@ export const PERSONAL_REPO = 'me';
 
 /** The personal app's name in the pool. It's private: what's published through it is sealed, and only its owner reads
  *  it (westmarch's `private`), so one repo is a person's own storage across every agent and app they connect. */
-export const personalName = (address, network = 'baseSepolia') => deployedName(`u-${address.slice(2, 12).toLowerCase()}`, network);
+export const personalName = (address) => deployedName(`u-${address.slice(2, 12).toLowerCase()}`, network());
 export const personalConfig = (address) => ({
-  name: `${address.toLowerCase()}'s repos`, network: 'baseSepolia', follow: [`${address.toLowerCase()}/${PERSONAL_REPO}`], publishPerDay: limits().publishesPerMonth, private: true,
+  name: `${address.toLowerCase()}'s repos`, network: network(), follow: [`${address.toLowerCase()}/${PERSONAL_REPO}`], publishPerDay: limits().publishesPerMonth, private: true,
 });
 
 /** What a call publishes: { repos, commits (count), bytes (what storage takes, roughly) }. Westmarch checks the rest. */

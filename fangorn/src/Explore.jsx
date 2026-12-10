@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import landing from './Landing.module.css';
 import styles from './Explore.module.css';
 import { EXPLORE_URL, readListings, repoHref } from './account';
-import { DEFAULT_NET } from './fangorn';
+import { CHAIN, DEFAULT_NET } from './fangorn';
 
 function Results({ query }) {
   const [rows, setRows] = useState(null);
@@ -85,7 +85,7 @@ export default function Explore({ query }) {
     <main>
       <section className={`${landing.section} ${styles.explore}`}>
         <h1 className={landing.h2}>Explore data</h1>
-        <p className={landing.sectionSub}>Search and download public data published on Base Sepolia.</p>
+        <p className={landing.sectionSub}>Search and download public data published on {CHAIN.name}.</p>
         <SearchForm query={query} />
         {query && <a className={landing.link} href={EXPLORE_URL}>Clear search</a>}
         <Results query={query} key={query} />

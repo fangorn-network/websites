@@ -4,6 +4,7 @@ import styles from './Deploy.module.css';
 import { useAuth } from './authContext';
 import { appOf, deployedName, NETWORKS } from './deploy';
 import { useApi } from './appsApi';
+import { DEFAULT_NET } from './fangorn';
 
 /** "GET /search = $0.001" lines → { "GET /search": "$0.001" }, or undefined when there are none. */
 const pricesOf = (text) => {
@@ -59,7 +60,7 @@ function AppRow({ app, call, busy }) {
 
 export default function Deploy() {
   const { ready, authenticated, login, user } = useAuth();
-  const [network, setNetwork] = useState('baseSepolia');
+  const [network, setNetwork] = useState(DEFAULT_NET);
   const [app, setApp] = useState({ name: '', title: '', follow: '', instructions: '', publishPerDay: '', prices: '' });
   const [mine, setMine] = useState(null);
   const [state, setState] = useState({ busy: false, error: null });
