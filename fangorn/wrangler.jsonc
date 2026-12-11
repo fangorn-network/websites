@@ -8,15 +8,27 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/mcp"]
+    "run_worker_first": ["/api/*", "/mcp", "/publish", "/apps/*"]
   },
   // Created on first deploy. Holds grants (hashed tokens), nothing else.
-  "kv_namespaces": [{ "binding": "GRANTS" }],
+  // DEPLOYS: free slots and pending deploy requests (worker/deploy.js).
+  "kv_namespaces": [{ "binding": "GRANTS" }, { "binding": "DEPLOYS" }],
+  // METER: each account's usage and plan, exact (worker/meter.js). POOL: westmarch-pool, the apps' source of truth.
+  "durable_objects": { "bindings": [{ "name": "METER", "class_name": "Meter" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Meter"] }],
+  "services": [{ "binding": "POOL", "service": "westmarch-pool" }],
   "vars": {
     // Same app as VITE_PRIVY_APP_ID. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY (wrangler secret put).
-    "PRIVY_APP_ID": "cmnxrwbjl00aa0dlart5xkemq"
+    "PRIVY_APP_ID": "cmnxrwbjl00aa0dlart5xkemq",
+    // Payments: USDC on Base mainnet over x402 (pay-as-you-go publishes, top-ups, and views' sales).
+    // PAY_TO is Fangorn's treasury: set it before going live. Secret: POOL_ADMIN_TOKEN.
+    // What a view sells goes straight to its owner: Fangorn takes no cut.
+    "X402_NETWORK": "eip155:8453",
+    "X402_FACILITATOR": "https://facilitator.payai.network"
   },
   "routes": [{ "pattern": "fangorn.network", "custom_domain": true }],
+  // BILL_EVERY: apps besides personal ones are billed by use, and paused at $0 (worker/billing.js).
+  "triggers": { "crons": ["*/10 * * * *"] },
   // Previews inherit no bindings. ponytail: GRANTS left out so previews can't write prod data; add a staging KV here when previews need /api.
   "preview_urls": true,
   "previews": {

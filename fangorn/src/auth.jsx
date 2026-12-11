@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   usePrivy,
   useLogin,
@@ -28,9 +28,8 @@ export function PrivyAuthBridge({ children }) {
   // on load isn't a login (wasAlreadyAuthenticated), so a refresh stays put.
   const { login } = useLogin({
     onComplete: ({ wasAlreadyAuthenticated }) => {
-      // Except on a repo's page: someone logging in to buy stays with what they're buying.
-      // So does someone connecting an app.
-      if (!wasAlreadyAuthenticated && !location.hash.startsWith('#/data/') && !location.hash.startsWith('#/connect')) location.hash = '#/account';
+      // Keep the requested account page, public repository, or app connection after sign-in.
+      if (!wasAlreadyAuthenticated && !['#/account', '#/data/', '#/connect'].some((p) => location.hash.startsWith(p))) location.hash = '#/account';
     },
   });
   const { fundWallet } = useFundWallet();
@@ -41,26 +40,28 @@ export function PrivyAuthBridge({ children }) {
   // Decide synchronously at the first ready render whether the session Privy
   // restored belongs to this tab. Doing it in render (not an effect) means a
   // stale session never reaches App as authenticated, so Home never flashes.
-  const decidedRef = useRef(false);
-  const staleRef = useRef(false);
-  if (ready && !decidedRef.current) {
-    decidedRef.current = true;
-    staleRef.current = authenticated && !sessionStorage.getItem(TAB_KEY);
+  const [stale, setStale] = useState(null); // null until Privy is ready and it's decided
+  let isStale = stale ?? false;
+  if (ready && stale === null) {
+    isStale = authenticated && !sessionStorage.getItem(TAB_KEY);
+    setStale(isStale);
+  } else if (stale && !authenticated) {
+    // The logout below landed: clear the latch so a fresh in-tab login is treated normally.
+    isStale = false;
+    setStale(false);
   }
-  const effectiveAuthenticated = authenticated && !staleRef.current;
+  const effectiveAuthenticated = authenticated && !isStale;
 
   useEffect(() => {
     if (!ready) return;
-    if (staleRef.current) {
-      // Tear the restored session down; clear the latch once logout lands so a
-      // fresh in-tab login is treated normally.
-      if (authenticated) logout();
-      else staleRef.current = false;
+    if (isStale) {
+      // Tear the restored session down (stale means authenticated: see above).
+      logout();
       return;
     }
     if (authenticated) sessionStorage.setItem(TAB_KEY, '1');
     else sessionStorage.removeItem(TAB_KEY);
-  }, [ready, authenticated, logout]);
+  }, [ready, authenticated, isStale, logout]);
 
   // The user's wallet: the one they signed in with, or the embedded wallet Privy
   // mints for an email login. Briefly null on that path while Privy creates it.
@@ -89,6 +90,9 @@ export function PrivyAuthBridge({ children }) {
   // callers gate the UI on it rather than re-deriving "is this embedded?".
   // The key is shown in Privy's own cross-domain iframe; this app never sees it.
   const embedded = useMemo(() => getEmbeddedConnectedWallet(wallets), [wallets]);
+  // Ready to call the account service: there's an address, and if it's an embedded wallet, Privy has finished making
+  // it and injected it (it's in `wallets`). A fresh email login has user.wallet a moment before that.
+  const walletReady = Boolean(user?.wallet?.address) && (!(user.wallet.connectorType === 'embedded' || user.wallet.walletClientType?.startsWith('privy')) || Boolean(embedded));
   const exportKey = useMemo(
     // Not passing the click event straight through: exportWallet also accepts a
     // MouseEvent, and handing it one skips the address argument.
@@ -115,6 +119,7 @@ export function PrivyAuthBridge({ children }) {
         authenticated: effectiveAuthenticated,
         user,
         wallet,
+        walletReady,
         login,
         logout,
         fundWallet: fund,
@@ -136,6 +141,7 @@ export function DisabledAuthProvider({ children }) {
     authenticated: false,
     user: null,
     wallet: null,
+    walletReady: false,
     login: () =>
       console.warn('Login unavailable: set VITE_PRIVY_APP_ID in .env.local.'),
     logout: () => {},
@@ -146,6 +152,34 @@ export function DisabledAuthProvider({ children }) {
     exportKey: null,
     signers: null,
     getAccessToken: async () => null,
+  };
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+/**
+ * `npm run local:sandbox` (scripts/local.mjs): sign in as one of the sandbox's funded keys, no Privy. VITE_SANDBOX_USERS is
+ * JSON { name: address }. The local Worker takes the caller from x-local-address and signs with that name's key
+ * (worker/index.js sandboxOf), so the page needs no access token and no signer. Never set on a deployed build.
+ */
+export function SandboxAuthProvider({ users, children }) {
+  const names = Object.keys(users);
+  const [as, setAs] = useState(() => {
+    const saved = sessionStorage.getItem('sandbox-as');
+    return saved && users[saved] ? saved : null;
+  });
+  const login = useCallback((name = names[0]) => {
+    if (!users[name]) return;
+    sessionStorage.setItem('sandbox-as', name);
+    setAs(name);
+    if (!location.hash.startsWith('#/account')) location.hash = '#/account';
+  }, [users, names]);
+  const logout = useCallback(() => { sessionStorage.removeItem('sandbox-as'); setAs(null); }, []);
+  const address = as ? users[as] : null;
+  const value = {
+    configured: true, ready: true, authenticated: Boolean(as), sandbox: { as, names, switchTo: login },
+    user: address ? { wallet: { address } } : null, wallet: null, walletReady: Boolean(address),
+    login: () => login(), logout, fundWallet: () => Promise.resolve(), exportKey: null, signers: null,
+    getAccessToken: async () => 'sandbox',
   };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

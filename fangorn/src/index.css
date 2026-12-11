@@ -1,10 +1,9 @@
-@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
-
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 /* Canopy: morning light through leaves. Misty green paper, forest ink, moss for
    action, one sunlit amber for the moments worth noticing. */
 :root {
+  --gutter: clamp(16px, 4vw, 40px);
   --bg: #eef3ec;
   --s1: #ffffff;
   --s2: #f6f9f4;
@@ -31,9 +30,9 @@
   --glass: rgba(255, 255, 255, 0.72);
   --glass-blur: blur(14px) saturate(140%);
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --mono: 'JetBrains Mono', monospace;
-  --sans: 'Figtree', system-ui, sans-serif;
-  --display: 'Bricolage Grotesque', 'Figtree', sans-serif;
+  --mono: 'JetBrains Mono Variable', monospace;
+  --sans: 'Figtree Variable', system-ui, sans-serif;
+  --display: 'Bricolage Grotesque Variable', 'Figtree Variable', sans-serif;
   color-scheme: light;
 }
 
@@ -65,8 +64,6 @@
   color-scheme: dark;
 }
 
-html { scroll-behavior: smooth; }
-
 /* Anchored sections land below the sticky nav, not under it. */
 [id] { scroll-margin-top: 80px; }
 
@@ -74,44 +71,46 @@ body {
   font-family: var(--sans);
   background: var(--bg);
   color: var(--text);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
 }
 
 a { text-decoration: none; }
 
-/* Testnet mode (fangorn.js useNet): on every page, held under the sticky 64px nav. */
-.netBanner {
-  position: sticky;
-  top: 64px;
-  z-index: 99;
-  padding: 22px 16px;
-  text-align: center;
-  font-size: 19px;
-  font-weight: 600;
-  color: var(--hi2); /* the brand's deep green: 6.0:1 on --s3 light, 5.4:1 dark */
-  background: var(--s3);
-  border-bottom: 1px solid var(--line);
-}
+#root { min-height: 100dvh; display: flex; flex-direction: column; }
+#root > main { flex: 1; }
+
 button { cursor: pointer; font-family: var(--sans); }
 
 .appSplash {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: start center;
+  padding: clamp(40px, 9vw, 96px) var(--gutter);
   color: var(--sub);
-  font-size: 14px;
 }
 
+.signIn {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  padding: clamp(24px, 5vw, 44px);
+  width: min(100%, 34rem);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--s1);
+  box-shadow: var(--shadow);
+}
+
+.signIn h1 { font: 800 2rem/1.1 var(--display); color: var(--ink); }
+.signIn a { color: var(--hi2); text-decoration: underline; text-underline-offset: 0.2em; }
+
 .appSplashBtn {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 1rem;
+  font-weight: 600;
   background: var(--hi);
   color: var(--on-hi);
-  padding: 11px 24px;
+  padding: 10px 20px;
   border: none;
   border-radius: 999px;
   box-shadow: 0 3px 0 var(--ledge);

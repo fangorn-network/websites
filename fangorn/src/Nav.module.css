@@ -1,11 +1,11 @@
 .nav {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 32px;
-  height: 64px;
+  gap: 4px;
+  padding-inline: var(--gutter);
+  min-height: 64px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
   position: sticky;
   top: 0;
   z-index: 100;
@@ -13,15 +13,13 @@
 }
 
 .logo {
-  font-family: var(--display);
-  font-size: 21px;
-  font-weight: 800;
+  font: 800 1.3125rem var(--display);
   color: var(--ink);
   letter-spacing: -0.03em;
-  transition: color 0.15s;
+  margin-right: clamp(4px, 2vw, 20px);
+  white-space: nowrap;
 }
 
-/* A sprouting leaf in front of the wordmark. */
 .logo::before {
   content: '';
   display: inline-block;
@@ -31,71 +29,41 @@
   border-radius: 0 999px;
   background: var(--hi);
   box-shadow: 3px -3px 0 -1px var(--sun);
-  transition: transform 0.25s cubic-bezier(0.3, 1.6, 0.5, 1);
 }
 
-.logo:hover::before { transform: rotate(-20deg) scale(1.1); }
-
-.links {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin: 0 auto 0 24px;
-}
-
-.right {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
+.right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
 .link {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--sub);
-  padding: 7px 14px;
-  border-radius: 999px;
-  transition: color 0.15s, background 0.15s;
-}
-
-.link:hover {
-  color: var(--ink);
-  background: var(--s3);
-}
-
-.btn, .ghostBtn {
-  font-size: 14px;
+  font-size: 0.9375rem;
   font-weight: 600;
-  padding: 7px 18px;
+  color: var(--sub);
+  padding: 8px 12px;
   border-radius: 999px;
-  margin-left: 8px;
-  transition: background 0.15s, border-color 0.15s, transform 0.1s, box-shadow 0.1s;
+  border: 0;
+  background: none;
+  white-space: nowrap;
 }
+
+.link:hover, .link[aria-current="page"] { color: var(--ink); background: var(--s3); }
 
 .btn {
+  font-size: 0.9375rem;
+  font-weight: 650;
+  padding: 7px 16px;
+  border-radius: 999px;
   background: var(--hi);
   color: var(--on-hi);
   border: 1px solid var(--hi);
   box-shadow: 0 3px 0 var(--ledge);
+  white-space: nowrap;
+  transition: background 0.15s, transform 0.1s, box-shadow 0.1s;
 }
 
 .btn:hover:not(:disabled) { background: var(--hi2); }
 .btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--ledge); }
+.btn:disabled { opacity: 0.55; cursor: default; }
 
-.ghostBtn {
-  color: var(--ink);
-  background: var(--s1);
-  border: 1px solid var(--line2);
-}
-
-.ghostBtn:hover:not(:disabled) { border-color: var(--hi); }
-
-.btn:disabled, .ghostBtn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.theme {
+.theme, .menu {
   display: grid;
   place-items: center;
   width: 36px;
@@ -104,67 +72,41 @@
   border-radius: 50%;
   background: none;
   color: var(--sub);
-  transition: color 0.15s, background 0.15s;
 }
 
 .theme:hover, .menu:hover { color: var(--ink); background: var(--s3); }
+.theme svg, .menu svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.net {
-  height: 32px;
-  padding: 0 8px;
+.menuWrap { position: relative; }
+.menuPanel:not([hidden]) {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  min-width: 152px;
+  padding: 8px;
   border: 1px solid var(--line2);
-  border-radius: 8px;
+  border-radius: 14px;
   background: var(--s1);
-  color: var(--text);
-  font: 500 13px var(--sans);
-  cursor: pointer;
+  box-shadow: var(--shadow);
 }
 
-.menu {
-  display: none;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  margin-left: 4px;
-  border: none;
-  border-radius: 50%;
-  background: none;
-  color: var(--sub);
+.menuPanel .link { width: 100%; text-align: left; }
+.mobileOnly, .menuTools { display: none; }
+
+@media (max-width: 660px) {
+  .docs, .desktopTools { display: none; }
+  .mobileOnly { display: block; }
+  .menuTools { display: grid; justify-items: start; gap: 4px; }
+  .nav { padding-inline: 12px; }
+  .nav > .link, .btn { padding-inline: 9px; }
+  .right { gap: 2px; }
 }
 
-.theme svg, .menu svg {
-  width: 19px;
-  height: 19px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-@media (max-width: 860px) {
-  .nav { padding: 0 16px; }
-  .menu { display: grid; }
-  .links { display: none; }
-  .links.open {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    position: absolute;
-    top: 64px;
-    left: 0;
-    right: 0;
-    margin: 0;
-    padding: 8px 16px 16px;
-    background: var(--bg);
-    border-bottom: 1px solid var(--line);
-  }
-  .links.open .link { padding: 12px 14px; font-size: 16px; }
-}
-
-.menuOnly { display: none; border: none; background: none; text-align: left; font: inherit; }
-
-@media (max-width: 480px) {
-  .ghostBtn { display: none; } /* in the menu instead */
-  .links.open .menuOnly { display: block; }
+@media (max-width: 360px) {
+  .nav { padding-inline: 8px; gap: 2px; }
+  .logo { font-size: 1.1875rem; margin-right: 2px; }
+  .logo::before { margin-right: 6px; }
 }

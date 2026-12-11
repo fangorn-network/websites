@@ -1,60 +1,94 @@
 import { useEffect, useState } from 'react';
-import styles from './Landing.module.css';
-import home from './Home.module.css';
-import { readListings, repoHref } from './account';
-import { DEFAULT_NET, useNet } from './fangorn';
+import landing from './Landing.module.css';
+import styles from './Explore.module.css';
+import { EXPLORE_URL, readListings, repoHref } from './account';
+import { CHAIN, DEFAULT_NET } from './fangorn';
 
-// Everything published on Fangorn: newest first, or ranked by what it's about. Each opens on its own page.
-export default function Explore() {
-  const net = useNet();
-  const [q, setQ] = useState('');
-  const [query, setQuery] = useState('');
+function Results({ query }) {
   const [rows, setRows] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (net !== DEFAULT_NET) return; // the registry indexes testnet only
     let cancelled = false;
-    readListings({ q: query, k: 50 }).then((l) => !cancelled && setRows([...l.values()]));
-    return () => { cancelled = true; };
-  }, [query, net]);
-
-  // ponytail: no mainnet registry yet; this lists mainnet once one is deployed (or a chain read is added).
-  if (net !== DEFAULT_NET) {
-    return (
-      <main>
-        <section className={styles.section}>
-          <h1 className={styles.h2}>Explore</h1>
-          <p className={styles.sectionSub}>
-            Fangorn doesn't list mainnet repos yet. A mainnet repo's own link still opens it; switch to Testnet to browse everything published there.
-          </p>
-        </section>
-      </main>
+    readListings({ q: query, k: 50, requireResponse: true }).then(
+      (listings) => { if (!cancelled) setRows([...listings.values()]); },
+      () => { if (!cancelled) setFailed(true); },
     );
+    return () => { cancelled = true; };
+  }, [query, attempt]);
+
+  if (failed) return (
+    <div className={styles.message}>
+      <p role="status">Explore couldn’t load the public index.</p>
+      <button type="button" className={landing.btnB} onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>Try again</button>
+    </div>
+  );
+  if (!rows) return <p className={styles.message} role="status">{query ? 'Searching…' : 'Loading repositories…'}</p>;
+  if (!rows.length) return (
+    <p className={styles.message} role="status">
+      {query ? 'No matches. Try a different search or clear it to browse all repositories.' : 'No repositories are listed yet.'}
+    </p>
+  );
+
+  return (
+    <>
+      <h2 className={styles.resultHeading} aria-live="polite">
+        {query ? `${rows.length === 50 ? 'Top ' : ''}${rows.length} ${rows.length === 1 ? 'result' : 'results'} for “${query}”` : 'Recently updated'}
+      </h2>
+      <ul className={styles.results}>
+        {rows.map((r) => (
+          <li key={`${r.publisher}/${r.repo}`}>
+            <a className={styles.result} href={repoHref(r.publisher, r.repo, DEFAULT_NET)}>
+              <h3>{r.name || r.repo}</h3>
+              {r.description && <p>{r.description}</p>}
+              <p className={styles.publisher}>
+                {r.name && r.name !== r.repo && <>{r.repo} · </>}
+                Published by {r.publisher.slice(0, 6)}…{r.publisher.slice(-4)}
+              </p>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function SearchForm({ query }) {
+  const [text, setText] = useState(query);
+  const [previousQuery, setPreviousQuery] = useState(query);
+  if (query !== previousQuery) {
+    setPreviousQuery(query);
+    setText(query);
+  }
+
+  function search(event) {
+    event.preventDefault();
+    const next = text.trim();
+    setText(next);
+    if (next !== query) location.hash = next ? `${EXPLORE_URL}?${new URLSearchParams({ q: next })}` : EXPLORE_URL;
   }
 
   return (
+    <form role="search" onSubmit={search} className={styles.search}>
+      <label htmlFor="explore-search">Search public repositories</label>
+      <div className={styles.searchControls}>
+        <input id="explore-search" type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Try city council minutes" />
+        <button className={landing.btnA} type="submit">Search</button>
+      </div>
+    </form>
+  );
+}
+
+export default function Explore({ query }) {
+  return (
     <main>
-      <section className={styles.section}>
-        <h1 className={styles.h2}>Explore</h1>
-        <p className={styles.sectionSub}>Everything published on Fangorn. Search by what you're looking for, in your own words.</p>
-        <form onSubmit={(e) => { e.preventDefault(); if (q.trim() !== query) { setRows(null); setQuery(q.trim()); } }} style={{ display: 'flex', gap: 8, margin: '16px 0 24px' }}>
-          <input className={home.input} style={{ flex: 1, minWidth: 0, maxWidth: 'none', fontFamily: 'inherit', fontSize: 15 }} value={q} onChange={(e) => setQ(e.target.value)}
-            placeholder="music for a rainy afternoon, city council minutes, browser games…" aria-label="Search Fangorn" />
-          <button className={styles.btnA} type="submit">Search</button>
-        </form>
-        {rows == null ? <p className={styles.sectionSub} aria-busy="true">Loading…</p>
-          : !rows.length ? <p className={styles.sectionSub}>{query ? 'Nothing matches that yet.' : 'Nothing listed yet.'}</p>
-          : (
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 12 }}>
-              {rows.map((r) => (
-                <li key={`${r.publisher}/${r.repo}`} className={styles.card}>
-                  <a href={repoHref(r.publisher, r.repo, net)} className={styles.cardTitle} style={{ display: 'block' }}>{r.name ?? r.repo}</a>
-                  {r.description && <p className={styles.cardBody}>{r.description}</p>}
-                  <p className={styles.cardBody} style={{ opacity: 0.7, fontSize: 13, overflowWrap: 'anywhere' }}>{r.repo} · {r.publisher.slice(0, 6)}…{r.publisher.slice(-4)}</p>
-                </li>
-              ))}
-            </ul>
-          )}
+      <section className={`${landing.section} ${styles.explore}`}>
+        <h1 className={landing.h2}>Explore data</h1>
+        <p className={landing.sectionSub}>Search and download public data published on {CHAIN.name}.</p>
+        <SearchForm query={query} />
+        {query && <a className={landing.link} href={EXPLORE_URL}>Clear search</a>}
+        <Results query={query} key={query} />
       </section>
     </main>
   );

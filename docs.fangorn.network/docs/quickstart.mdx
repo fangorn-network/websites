@@ -1,0 +1,131 @@
+---
+title: Quickstart
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+# Quickstart
+
+Publish a few records, serve them as a view, and query it. About five minutes. Everything here runs on Base Sepolia,
+on the free tier, so it costs nothing.
+
+## 1. Get a token
+
+1. Sign in at [fangorn.network](https://fangorn.network) with your email. Your account comes with a wallet; you never
+   handle its key.
+2. Open **Account**, choose **New token**, and pick **Everything** (read and add to your data, and make and change
+   views).
+3. Copy the token. It starts with `fgn_g_`. It's shown once.
+
+```bash
+export FANGORN_TOKEN=fgn_g_...
+```
+
+:::tip Only reading?
+You don't need a token to read. Fangorn's MCP server finds and reads every public repo without one: see
+[Read data](/read).
+:::
+
+## 2. Publish and serve
+
+<Tabs groupId="way">
+<TabItem value="agent" label="From your agent">
+
+Add Fangorn's MCP server with your token:
+
+```bash
+claude mcp add --transport http fangorn https://fangorn.network/mcp \
+  --header "Authorization: Bearer $FANGORN_TOKEN"
+```
+
+Other clients (Codex, Cursor, VS Code, Gemini CLI, Windsurf, Cline, opencode) take the same URL and header; the
+[MCP reference](/reference/mcp#add-it-to-your-agent) has each one's snippet.
+
+Then ask:
+
+> Create a public view on Fangorn called "Kelp surveys" from the CSVs in ./surveys, one record per row.
+
+The agent calls `whoami`, then `create_app` (following a new repo of yours), then `publish`. It answers with the
+view's MCP URL.
+
+</TabItem>
+<TabItem value="http" label="Over HTTP">
+
+Find your address:
+
+```bash
+ADDR=$(curl -s https://fangorn.network/api/me -H "authorization: Bearer $FANGORN_TOKEN" | jq -r .address)
+```
+
+Create a view that follows a repo of yours called `kelp`. The repo doesn't need to exist yet: it starts with its
+first publish.
+
+```bash
+curl -s https://fangorn.network/api/apps \
+  -H "authorization: Bearer $FANGORN_TOKEN" -H 'content-type: application/json' \
+  -d '{ "name": "kelp", "title": "Kelp surveys", "network": "baseSepolia",
+        "follow": ["'"$ADDR"'/kelp"],
+        "instructions": "Kelp forest dive surveys: site, date, species counts." }'
+```
+
+The answer has the view's name (`kelp-sepolia`), `url` and `mcp`. Now publish into the repo:
+
+```bash
+curl -s https://fangorn.network/api/publish \
+  -H "authorization: Bearer $FANGORN_TOKEN" -H 'content-type: application/json' \
+  -d '{ "repo": "kelp", "records": [
+        { "id": "s1", "type": "survey", "payload": { "site": "Point Lobos", "date": "2026-11-02", "urchins": 14, "kelp_stipes": 220 } },
+        { "id": "s2", "type": "survey", "payload": { "site": "Monastery Beach", "date": "2026-11-03", "urchins": 61, "kelp_stipes": 35 } }
+      ] }'
+```
+
+The answer has each record's CID and the transaction hash. Fangorn signed the commit with your wallet and paid the
+gas.
+
+</TabItem>
+<TabItem value="sdk" label="From the SDK (no account)">
+
+The SDK talks to the chain and IPFS directly. You hold the key and pay the (test) gas yourself. Get test ETH from a
+[faucet](https://portal.cdp.coinbase.com/products/faucet).
+
+```bash
+npm i -g @fangorn-network/sdk
+fangorn init                 # network, wallet key, storage → ~/.fangorn/config.json
+fangorn repo init kelp       # create the repo on chain
+fangorn add ./surveys        # stage files: a record per CSV/JSON row
+fangorn commit               # build the commit on IPFS
+fangorn push                 # move the repo's head on chain
+```
+
+To serve it as a view, create one that follows `<your address>/kelp`, from the website or `/api/apps` as in the
+other tab. The [SDK reference](/reference/sdk) covers the rest.
+
+</TabItem>
+</Tabs>
+
+## 3. Query it
+
+A view indexes new records within a few seconds of a publish through Fangorn (otherwise within a minute).
+
+```bash
+# Search by meaning
+curl -s "https://fangorn.network/apps/kelp-sepolia/search?q=urchin+barrens"
+
+# What the view is, its tools and prices
+curl -s https://fangorn.network/apps/kelp-sepolia/api.json
+```
+
+Or give the view to an agent. It needs no token, because the view is public:
+
+```bash
+claude mcp add --transport http kelp https://fangorn.network/apps/kelp-sepolia/mcp
+```
+
+Its tools are `search`, `gist`, `repos` and `get` ([View API](/reference/view-api#post-mcp)).
+
+## 4. Next
+
+To charge per call, see [Price a view](/pricing). Your view is already listed in the registry; [Get
+discovered](/find) covers writing a description agents will pick. To keep a stream of logs or events flowing into it,
+use [logbook](/publish#logbook).

@@ -1,0 +1,110 @@
+---
+title: Sealed data and payments
+sidebar_label: Sealed data
+---
+
+# Sealed data and payments
+
+A sealed record is a record whose payload is a ciphertext. Its commits, diffs and roots are built exactly as for
+plaintext, so everything in [Data model](/protocol/data-model) and [The registry](/protocol/registry) applies to sealed
+data too, about the ciphertexts. Ids, types, sizes, heads and timing stay public.
+
+## Keys
+
+Private views and the `me` repo use the SDK's per-record key derivation (`crypto/paid`):
+
+```
+k_repo              random 256 bits, one per (publisher, repo)
+scope               (chainId, registry, publisher, keccak256(repo), 0)    registry: an address fixed per network, used only to separate domains
+st                  keccak256("fangorn:pay:v1" ‖ scope)
+k_record(id)        HKDF-SHA256(k_repo, st ‖ keccak256(id) ‖ "fangorn:record-key")
+payload ciphertext  AES-256-GCM(k_record, nonce, ad = st ‖ keccak256(id) ‖ "payload")
+file ciphertext     AES-256-GCM(k_record, nonce', ad = … ‖ "file")
+```
+
+Each record has its own key, derived one way from the repo key, so handing out one record's key reveals nothing about
+another. The associated data names the scope and the id, so a ciphertext copied into another record, repo or chain
+won't decrypt. Integrity comes from the publisher's signature on the head and from AES-GCM's authentication tag.
+
+## Private views
+
+How [private views](/private) and everyone's `me` repo work, step by step:
+
+1. On the first publish into `(publisher, repo)` through a private view, the pool generates `k_repo` and stores it
+   wrapped under its master key (a Worker secret), in that view's Durable Object. It never leaves the pool. A view
+   holds keys only for repos it follows.
+2. On publish, the token has to resolve to a grant for that publisher covering the repo. The view runs its checks on
+   the plaintext, encrypts the payload (and file) with `k_record`, and commits `{ id, type, payload: { @sealed: c } }`.
+   The publisher signs the head update and the view relays it.
+3. To index, the view decrypts each changed record and indexes the plaintext (full text and an embedding) in its own
+   storage. Private text never goes into the shared embedding cache.
+4. Reads are served only to a Fangorn token whose address is the view's owner and whose scopes include `me`. App
+   grants are refused, even the owner's, because another app could replay them.
+5. If the view has prices, anyone else's request to a priced route is served, decrypted, once their x402 payment to
+   the owner verifies. It settles only if the route answered. Unpriced routes stay closed to them. MCP `initialize`
+   and `tools/list` are open. The owner reads free.
+6. Removing a view keeps its wrapped keys, so the owner can make it again and read what it sealed. If someone else
+   takes the name, every key is deleted.
+
+### Who can decrypt
+
+The pool (Fangorn's operator, on Cloudflare) holds the master key and every wrapped repo key, so it can decrypt
+everything. You are trusting it not to. A publisher into someone else's private view is protected from everyone
+except that view's owner and the pool. The owner pays for the storage and gas, and sells the reads, so they hold the
+keys.
+
+There's no rotation of the master key or repo keys yet, and no revocation: a reader who has seen a record keeps it. A
+revoked token keeps working for up to a minute.
+
+## `self-hkdf-v1`
+
+For data only you should ever read, the SDK can seal a value with a key derived from your own 32-byte secret. No
+server is involved, and nobody else can decrypt it, Fangorn included.
+
+```ts
+import { sealSelf, unsealSelf, GADGET_SELF_HKDF_V1 } from "@fangorn-network/sdk";
+
+const ciphertext = sealSelf(plaintextBytes, secret, resourceId);
+await fangorn.upload("notes", { gadget: GADGET_SELF_HKDF_V1, resourceId, ciphertext: bytesToHex(ciphertext) }, "note");
+const plaintext = unsealSelf(hexToBytes(stored.ciphertext), secret, stored.resourceId);
+```
+
+You can't search it with a view, since no view can read it.
+
+## Payments
+
+Views sell reads over [x402](https://x402.org): USDC on Base, `exact` scheme, settled by a facilitator. The buyer gets
+one call's answer for one payment. Payment goes to the view owner's wallet.
+
+```mermaid
+sequenceDiagram
+  participant B as Buyer
+  participant V as View
+  participant F as Facilitator (PayAI)
+  B->>V: request
+  V-->>B: 402 + PAYMENT-REQUIRED (price, payTo = owner)
+  B->>V: request + PAYMENT-SIGNATURE (EIP-3009 USDC authorization)
+  V->>F: verify
+  V->>V: answer (decrypting, for a private view)
+  V->>F: settle, only if the answer was not an error
+  V-->>B: answer + PAYMENT-RESPONSE (tx)
+```
+
+The buyer never gets a key, only answers. For a private view that means the owner and the pool still hold every key,
+and a buyer can't read anything they didn't pay a call for. Details: [Price a view](/pricing).
+
+## Next: release without the pool
+
+The plan is to stop the pool holding `k_repo`. Instead, the publisher would seal it to a key server or a threshold
+committee, in a public deposit:
+
+```
+D = Seal_pk(KS)(k_repo; st)        X25519 ECIES: the SDK's makeDeposit
+```
+
+The key server would release `k_record`, sealed to a reader's one-time key, once a condition on `st` holds: ownership,
+a payment, or later a zero-knowledge proof. Ciphertexts wouldn't change, because the scope and key derivation are
+already the SDK's.
+
+The general model (access conditions, sealing, sealed views, referral, reader privacy) is in
+[Fangorn II](/protocol/papers).

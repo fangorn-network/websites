@@ -9,14 +9,12 @@ import assert from 'node:assert';
 const { NETWORK, CHAIN } = await import('./fangorn.js');
 assert.equal(CHAIN.id, 84532, 'Base Sepolia');
 assert.match(NETWORK.dataRegistryContractAddress, /^0x[0-9a-fA-F]{40}$/);
-assert.match(NETWORK.settlementRegistryContractAddress, /^0x[0-9a-fA-F]{40}$/);
 
-// Base mainnet: the DataRegistry proxy, nothing to sell with. Testnet stays the default.
-const { NETWORKS, DEFAULT_NET, sells } = await import('./fangorn.js');
+// Base mainnet: the DataRegistry proxy. Testnet stays the default.
+const { NETWORKS, DEFAULT_NET } = await import('./fangorn.js');
 assert.equal(DEFAULT_NET, 'baseSepolia');
 assert.equal(NETWORKS.base.chain.id, 8453);
 assert.equal(NETWORKS.base.dataRegistryContractAddress, '0x543D559Cf7583FE7003d4A19E26BF3A4DB75fbC8', 'the proxy, not its implementation');
-assert.deepEqual([sells('baseSepolia'), sells('base')], [true, false]);
 
 // Repo links name their network; links from before networks are testnet ones.
 const { repoHref, parseRepoHash } = await import('./account.js');
@@ -44,14 +42,14 @@ assert.deepEqual(parseRepoHash(`#/data/${pub}/a/b`), { net: 'baseSepolia', publi
 }
 
 // Files → records.
-const { parseRecords, parseCsv, sumSales } = await import('./account.js');
+const { parseRecords, parseCsv } = await import('./account.js');
 assert.deepEqual(parseCsv('a,b\n"x, ""y""",2\r\n"multi\nline",3\n'), [['a', 'b'], ['x, "y"', '2'], ['multi\nline', '3']]);
-let r = parseRecords('title,body\nKelp,the paid table\nVolcano,lava\n', 'notes.csv');
+let r = parseRecords('title,body\nKelp,the table\nVolcano,lava\n', 'notes.csv');
 assert.deepEqual(r.columns, ['title', 'body']);
-assert.deepEqual(r.records[0], { id: '1', type: 'record', payload: { title: 'Kelp', body: 'the paid table' } });
+assert.deepEqual(r.records[0], { id: '1', type: 'record', payload: { title: 'Kelp', body: 'the table' } });
 r = parseRecords('[{"id":"k","title":"Kelp"},{"id":"v","title":"Volcano"}]', 'x.json');
 assert.deepEqual(r.records.map((x) => x.id), ['k', 'v'], 'distinct ids are kept');
-assert.deepEqual(r.columns, ['title'], 'id is not a column to sell');
+assert.deepEqual(r.columns, ['title'], 'id is not a column');
 r = parseRecords('{"id":"a","n":1}\n{"id":"a","n":2}\n', 'x.jsonl');
 assert.deepEqual(r.records.map((x) => x.id), ['1', '2'], 'a repeated id numbers the rows instead');
 r = parseRecords('{"records":[{"id":"k","type":"note.v1","payload":{"title":"Kelp"}}]}', 'commit.json');
@@ -60,7 +58,7 @@ assert.throws(() => parseRecords('[1,2]', 'x.json'), /list of rows/);
 assert.throws(() => parseRecords('only-a-header\n', 'x.csv'), /header row/);
 
 // Any file: rows from a CSV, one record per other file, ids prefixed when there are several.
-const { readFiles, toDataUrl } = await import('./account.js');
+const { readFiles } = await import('./account.js');
 const pdf = new File(['%PDF-1.4 hi'], 'report.pdf', { type: 'application/pdf' });
 r = await readFiles([pdf]);
 assert.deepEqual(r.records[0], { id: 'report.pdf', type: 'file', payload: { title: 'report.pdf', mime: 'application/pdf', size: 11, file: pdf } });
@@ -72,15 +70,21 @@ assert.equal(r.records[0].id, "That-boi-ain't-right_.jpg", 'spaces in a name are
 assert.equal(r.records[0].payload.title, "That boi ain't right_.jpg", 'the title keeps them');
 assert.equal(parseRecords('id,t\nné e,1\n', 'x.csv').records[0].id, 'n-e', 'a CSV id is cleaned too');
 await assert.rejects(readFiles([new File(['x'], 'a b.png'), new File(['y'], 'a-b.png')]), /share a name/);
-const url = await toDataUrl(new Blob([new Uint8Array([0, 255, 128])], { type: 'image/png' }));
-assert.equal(url, 'data:image/png;base64,AP+A');
 
-// A record as its page shows it: sealed fields named, never shown; the price from its terms.
-const { toListing } = await import('./account.js');
-const listing = toListing({ id: 'kelp', payload: { title: 'Kelp', text: 'otters', survey: { '@type': 'handle', cid: 'bafy' }, '@terms': { terms: { price: '10000' }, signature: '0x' } } });
-assert.equal(toListing({ id: 'k', payload: { '@terms': { terms: { price: '10000', shareBps: 500 } } } }).shareBps, 500);
-assert.deepEqual(listing, { id: 'kelp', title: 'Kelp', type: 'record', fields: { title: 'Kelp', text: 'otters' }, sealed: ['survey'], price: 10_000n, shareBps: 0 });
-assert.deepEqual(toListing({ id: 'n', type: 'note.v1', payload: { n: 1 } }), { id: 'n', title: 'n', type: 'note.v1', fields: { n: 1 }, sealed: [], price: null, shareBps: 0 }, 'free, untitled');
+// Private repos: random ids, the name only in the payload (SECURITY_AUDIT.md H3).
+const { opaqueId, withOpaqueIds } = await import('./account.js');
+assert.match(opaqueId(), /^[0-9a-f]{24}$/);
+assert.notEqual(opaqueId(), opaqueId());
+r = withOpaqueIds((await readFiles([pdf, new File(['id,t\nsecret-plan,1\n'], 'plans.csv')])).records);
+assert.ok(r.every((x) => /^[0-9a-f]{24}$/.test(x.id)), 'no file name or row id survives in an id');
+assert.equal(new Set(r.map((x) => x.id)).size, r.length);
+assert.equal(r[0].payload.title, 'report.pdf');
+assert.equal(r[1].payload.id, 'secret-plan', 'a row keeps its own id column in its payload');
+
+// A record as its page shows it: its title, type and fields.
+const { toListing, blockTime } = await import('./account.js');
+assert.deepEqual(toListing({ id: 'kelp', payload: { title: 'Kelp', text: 'otters' } }), { id: 'kelp', title: 'Kelp', type: 'record', fields: { title: 'Kelp', text: 'otters' } });
+assert.deepEqual(toListing({ id: 'n', type: 'note.v1', payload: { n: 1 } }), { id: 'n', title: 'n', type: 'note.v1', fields: { n: 1 } }, 'untitled');
 assert.equal(toListing({ id: 'f', type: 'file', payload: { mime: 'image/png' } }).type, 'image/png', "a file's type is its mime");
 
 // Log scans resume: a second scan asks only for the blocks since the first (less a re-read minute),
@@ -107,23 +111,8 @@ assert.equal(toListing({ id: 'f', type: 'file', payload: { mime: 'image/png' } }
   } finally { Object.assign(c, real); delete globalThis.localStorage; }
 }
 
-// Earnings: price less the referrer's cut; a free registration is no sale.
-const reg = (price, cut) => ({ args: { price, referrer_cut: cut } });
-assert.deepEqual(sumSales([reg(10_000n, 500n), reg(20_000n, 0n), reg(0n, 0n)]), { total: 29_500n, sales: 2 });
-
-// The weekly chart: times from the head at 0.2s a block; a sale older than the window is in the
-// total but not the chart.
-const { salesStats, netPrice } = await import('./account.js');
-const head = { number: 1_000_000n, timestamp: 1_800_000_000n };
-const sale = (price, cut, blockNumber) => ({ blockNumber, args: { price, referrer_cut: cut } });
-const weekBlocks = BigInt(7 * 86400 / 0.2);
-const st = salesStats([sale(10_000n, 500n, head.number - 2n * weekBlocks - 1n), sale(10_000n, 500n, head.number - 10n), sale(50_000n, 0n, head.number - 20n * weekBlocks)], head);
-assert.deepEqual([st.total, st.sales], [69_000n, 3]);
-assert.deepEqual(st.weekly.slice(-3), [9_500, 0, 9_500], 'one sale this week, one two weeks back');
-assert.equal(st.weekly.reduce((a, b) => a + b), 19_000);
-assert.doesNotThrow(() => JSON.stringify(st.weekly), 'no bigints: React dev logs props with JSON.stringify');
-assert.equal(netPrice({ price: 10_000n, shareBps: 500 }), 9_500n, "a sale pays the price less the referrer's share");
-assert.equal(netPrice({ price: null, shareBps: 0 }), 0n, 'free');
+// A block's time, from the head at 0.2s a block.
+assert.equal(blockTime({ number: 1_000n, timestamp: 1_800_000_000n }, 990n), 1_800_000_000 - 2);
 
 // The storage meters: the worker's KV counters are eventually consistent and are
 // debited on grant, so `used` can legitimately exceed the cap. The bar must clamp

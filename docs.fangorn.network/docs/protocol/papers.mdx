@@ -1,0 +1,70 @@
+---
+title: Papers and formal work
+sidebar_label: Papers
+---
+
+# Papers and formal work
+
+The lowest level: the model, its proofs, and a verified core. The rest of these docs are built on it.
+
+## Fangorn I: Verifiable Data without a Platform
+
+[Read it](https://github.com/fangorn-network/fangorn/blob/main/docs/WHITEPAPER_1.md) ·
+[study sheet](https://github.com/fangorn-network/fangorn/blob/main/docs/WHITEPAPER_1_QUICK.md)
+
+The data model. Three layers, each a Merkle DAG:
+
+1. **Repos are Merkle clocks.** Each publisher's repo is a chain of signed events; each event is a diff plus the root
+   of the state it produces.
+2. **The global root combines the clocks.** An ordering service (here, a blockchain) places every repo's head in one
+   total order. At each point, one root commits to every head, and through them to every record ever published.
+   Views (indexes, embeddings) are functions of it, so anyone can recompute them.
+3. **Apps are stitched DAGs.** An app's records are stitches, links to events of other repos, so it presents a curated
+   sub-DAG of the global one and can neither forge nor alter what it presents.
+
+Part II instantiates it: the ordering is a chain, repo states are Merkle Search Trees, the global root is a sparse
+Merkle tree, and the update log is a Merkle mountain range. Appendix A designs a global index with exact, refutable
+search by meaning; Appendix B, commits faster than the chain; Appendix C, accountable indexers with fraud proofs.
+
+| Result | Says |
+|---|---|
+| Binding | No host can make a reader accept any event, diff or state other than what a head names |
+| Authenticity | Every head of `(P, repo)` was set by `P` |
+| Linear history | A repo's valid updates form one sequence; no head occurs twice |
+| Slice soundness | A reader gets exactly the slice of global state it asked for, or a failure, never a partial slice passed off as whole |
+| Views are determined | Every honest party computes the same view of the same global root |
+
+Where the docs cover it: [Data model](/protocol/data-model), [The registry](/protocol/registry),
+[Indexes and views](/protocol/indexes).
+
+## Fangorn II: Programmable Access to Verifiable Data
+
+[Read it](https://github.com/fangorn-network/fangorn/blob/main/docs/WHITEPAPER_2.md) (working draft)
+
+Who may read. Part I models access as witness encryption: a sealed state is readable by exactly those who hold a
+witness for a condition the publisher sets (membership, payment, time: all statements about the ordering). A payment
+names the app that referred it, and the publisher sets the app's share. Reading leaves no trace. Part II approximates
+witness encryption with a zero-knowledge proof posted on chain plus a key-release scheme: a custodian, a TEE, or a
+threshold committee.
+
+The hosted service today implements a simpler point in this space (a trusted pool holding keys, and x402 payments to
+the owner). Where it stands and what's next: [Sealed data and payments](/protocol/sealing).
+
+## fangorn-core: a verified prototype
+
+[github.com/fangorn-network/core](https://github.com/fangorn-network/core)
+
+A small Rust prototype of Fangorn I. Blocks are DAG-CBOR named by CIDv1 (SHA-256), with real signatures; one local
+process plays the ordering service, every host and a full reader. The protocol's decisions (the registry's `Apply`,
+the MMR and MST commitments, history reads, fraud checks) live in a core that's proved to refine a Lean model, so the
+paper's theorems hold of that code.
+
+## Related work
+
+- **Merkle-CRDTs**: Psaras, Sanjuan, Shapiro et al. Merkle clocks as the basis for convergent data on content-addressed
+  storage. [paper](https://research.protocol.ai/publications/merkle-crdts-merkle-dags-meet-crdts/psaras2020.pdf)
+- **Merkle Search Trees**: Auvolat and Taïani, 2019. Deterministic, efficient search trees over content-addressed
+  storage. [paper](https://inria.hal.science/hal-02303490)
+- **x402**: HTTP-native payments. [x402.org](https://x402.org)
+- **A2A agent cards** and **ERC-8004**: how repos describe themselves to agents.
+  [ERC-8004](https://eips.ethereum.org/EIPS/eip-8004)

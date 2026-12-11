@@ -1,27 +1,44 @@
 # Fangorn
 
-> Fangorn is a place to publish data that people and agents can both use, and that pays the people who made it. Publishers commit records to repos (heads on chain on Base Sepolia, records on IPFS) and can seal fields and price them in USDC. Apps are Workers on their owners' Cloudflare accounts that serve a site searchable by meaning, an MCP endpoint, and an ERC-8004 agent card bound on chain. Agents find and open apps through one MCP server, `fangorn-mcp`, and buy sealed records over x402.
+> Fangorn turns data into an MCP server that agents can find, call, and pay for. Publishers put signed, typed records `{ id, type, payload }` into repos (records on IPFS, each repo's latest commit on chain: Base Sepolia today). A view follows repos, indexes them, and serves search, an MCP server and a JSON API, optionally priced per call in USDC over x402, paid to the owner's wallet. Fangorn's registry lists every repo and view. One MCP server, https://fangorn.network/mcp, finds and reads with no token, and publishes and manages views with a Fangorn token (Authorization: Bearer fgn_g_…, from https://fangorn.network/#/account).
 
-Fangorn runs on Base Sepolia, a testnet; its USDC is test USDC from https://faucet.circle.com. Install from a coding agent: `/plugin marketplace add fangorn-network/westmarch`, then `/plugin install fangorn-index@fangorn` to use apps or `/plugin install fangorn-builder@fangorn` to build them.
+Install from a coding agent: `/plugin marketplace add fangorn-network/westmarch`, then `/plugin install fangorn-index@fangorn` to find, read and publish data, or `/plugin install fangorn-builder@fangorn` to build an app.
 
-## Docs
+## Get started
 
-- [Overview](https://docs.fangorn.network/intro): what Fangorn is, the two plugins, and where to go next
-- [Use apps](https://docs.fangorn.network/use-apps): install `fangorn-mcp`, its tools (`list-apps`, `find-apps`, `open-app`, `buy`, `wallet`, `publish`), buying records and settings
-- [The fangorn-index skill](https://docs.fangorn.network/index-skill): find which app has what, and the taste kernel that ranks any corpus
-- [Build an app](https://docs.fangorn.network/build-an-app): claim a name, deploy the template Worker, bind its card, publish records
-- [Sell records](https://docs.fangorn.network/sell-records): seal fields and price them with `fangorn commit --paid`, and how an app quotes them
-- [How it works](https://docs.fangorn.network/how-it-works): repos and records, apps as views, the sale sequence, and what each piece is load-bearing for
-- [Deploy Fangorn](https://docs.fangorn.network/deploy): releasing the contracts, SDK, Workers and westmarch in order
+- [Overview](https://docs.fangorn.network/): what Fangorn is, the pieces, and status
+- [Quickstart](https://docs.fangorn.network/quickstart): a token, a view, a publish, a query
+
+## Guides
+
+- [Publish data](https://docs.fangorn.network/publish): records and repos; the MCP publish tool, POST /api/publish, logbook, per-app grants, the SDK and CLI
+- [Create a view](https://docs.fangorn.network/views): create_app and /api/apps, follow rules, what a view serves, public or private
+- [Price a view](https://docs.fangorn.network/pricing): per-call prices over x402, what a buyer sees, paying from code
+- [Get discovered](https://docs.fangorn.network/find): the registry, agent cards, the gist, find/repo/read/tools/call
+- [Read data](https://docs.fangorn.network/read): no token needed; MCP, HTTP, straight from the chain, subscribe
+- [Private data](https://docs.fangorn.network/private): the me repo, private repos and views, what's protected
+- [Run your own index](https://docs.fangorn.network/build): westmarch locally, as a Worker, custom tools, checks, the pool
+
+## Reference
+
+- [HTTP API](https://docs.fangorn.network/reference/http): fangorn.network /api: tokens and scopes, publish, apps, account, registry
+- [MCP server](https://docs.fangorn.network/reference/mcp): every tool on fangorn.network/mcp, and client setup
+- [View API](https://docs.fangorn.network/reference/view-api): what every view serves: endpoints, MCP tools, config, checks, schemas, the pool
+- [SDK and CLI](https://docs.fangorn.network/reference/sdk): @fangorn-network/sdk and the fangorn CLI
+- [Networks and endpoints](https://docs.fangorn.network/reference/networks): contracts, gateways, network configs
+- [Pricing and limits](https://docs.fangorn.network/reference/limits): free tier, pay as you go, hard limits
+
+## Protocol
+
+- [Data model](https://docs.fangorn.network/protocol/data-model): IPLD blocks, repos as Merkle clocks, commits, Merkle Search Trees, CARs
+- [The registry](https://docs.fangorn.network/protocol/registry): the DataRegistry contract, signed head updates, epochs, the update log, the global root
+- [Indexes and views](https://docs.fangorn.network/protocol/indexes): stitches, how views update, lenses, the gist, trusting an index
+- [Sealed data and payments](https://docs.fangorn.network/protocol/sealing): key derivation, private views, self-sealed data, x402 payments
+- [Architecture](https://docs.fangorn.network/protocol/architecture): what runs where, keys, a publish end to end, the MCP ladder
+- [Papers](https://docs.fangorn.network/protocol/papers): Fangorn I and II, fangorn-core
 
 ## Source
 
-- [westmarch](https://github.com/fangorn-network/westmarch): app framework, `fangorn-mcp`, the template, and the plugins
-- [App walkthrough](https://github.com/fangorn-network/westmarch/blob/main/docs/app-to-agent.md): building an app end to end, with every file's source
-- [fangorn-mcp reference](https://github.com/fangorn-network/westmarch/blob/main/docs/mcp.md): running the MCP server from source
-- [Fangorn on GitHub](https://github.com/fangorn-network): the SDK, contracts and Workers
-
-## Optional
-
-- [fangorn.network](https://fangorn.network): the hub, where apps are claimed and bound
-- [App explorer](https://fangorn.network/#/explorer): every registered app
+- [westmarch](https://github.com/fangorn-network/westmarch): the indexer, the pool, and the plugins
+- [fangorn](https://github.com/fangorn-network/fangorn): the SDK, the CLI, and the papers
+- [Fangorn on GitHub](https://github.com/fangorn-network)

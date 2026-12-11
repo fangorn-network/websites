@@ -1,0 +1,149 @@
+---
+title: Run your own index
+slug: /build
+---
+
+# Run your own index
+
+Hosted views cover most apps. Run your own index when you want your own MCP tools, code that checks what publishers
+send, a static site served beside the API, or an index on your own machine.
+
+Every view is [westmarch](https://github.com/fangorn-network/westmarch). The same code runs three ways, and serves the
+same [View API](/reference/view-api) each way:
+
+| | Where | Use it for |
+|---|---|---|
+| **Local** | Node 22.13+, SQLite, a local embedding model | development, private use, agents on one machine |
+| **A Worker** | Cloudflare: a Worker, a D1 database, a cron | your own tools, checks, a site |
+| **The pool** | many apps in one Worker, one Durable Object each | operators running many indexes |
+
+The quickest start, for Claude Code, is the builder plugin. Ask it to build a Fangorn app from your data:
+
+```text
+/plugin marketplace add fangorn-network/westmarch
+/plugin install fangorn-builder@fangorn
+```
+
+## Local
+
+```bash
+npm i @fangorn-network/westmarch
+echo '{ "publishers": ["0x…"], "repos": ["shop"], "network": "baseSepolia", "db": "index.db" }' > app.json
+npx westmarch app.json             # follow app.json into index.db, live (--once: catch up, then exit)
+```
+
+Every publisher is paired with every repo name; leave out `publishers` to follow a repo name across everyone. The first
+run downloads EmbeddingGemma-300m (about 300 MB) and indexes everything; later runs only embed what changed.
+
+Give it to an agent over stdio, indexer and server in one process:
+
+```bash
+claude mcp add westmarch -- npx westmarch-mcp "$PWD/app.json" --watch
+```
+
+Its tools: `search` (`hybrid`, `semantic` or `lexical`; filter by `publisher`, `repo`, `type`), `repos`, and `get`
+(live from the chain and IPFS).
+
+### A sandbox
+
+`npm run sandbox` in a westmarch checkout starts a Fangorn that touches no real chain or IPFS: a fresh anvil with the
+contracts, a stand-in upload worker and gateway, and funded keys for alice, bob, carol, eve and the indexer. It needs
+`anvil` and `forge`. The `examples/` there run on it: agents sharing memory, a game with no game server, scale tests.
+
+## A Worker of your own
+
+The same indexer as one Cloudflare Worker, configured by its `CONFIG` var. Copy
+`deploy/indexer.wrangler.example.json` from the package into a project that depends on westmarch, then:
+
+```bash
+wrangler d1 create my-index                         # put its id in wrangler.json
+wrangler deploy
+node -e 'import("viem/accounts").then(m => process.stdout.write(m.generatePrivateKey()))' | wrangler secret put INDEXER_KEY
+```
+
+`INDEXER_KEY` signs the stitch blocks the Worker uploads, and pays gas if it publishes. A first catch-up over the
+whole update log takes more requests than one cron run allows, so seed the database first:
+`node node_modules/@fangorn-network/westmarch/deploy/seed.js app.json > seed.sql`, then
+`wrangler d1 execute my-index --remote --file seed.sql`. `deploy/deploy.sh <name> <config.json>` does all of it
+(D1, the seed, deploy, a funded key) in one go.
+
+`CONFIG` is the [view config](/reference/view-api#config): `follow` or `repos`, `network`, `name`, `instructions`,
+`types`, `schema`, `rules`, `x402`, `publishPerDay`, `publishView`.
+
+### Your own tools
+
+Add MCP tools, or replace a base one by name:
+
+```js
+import { indexer } from "@fangorn-network/westmarch/worker";
+
+export default indexer({
+  name: "my-app",
+  instructions: (gateway) => `How an agent should use my app. Files load from ${gateway}/ipfs/<src>.`,
+  tools: [{
+    name: "nearest",
+    description: "Surveys nearest a point",
+    inputSchema: { type: "object", required: ["lat", "lon"], properties: { lat: { type: "number" }, lon: { type: "number" } } },
+    async run(args, ctx) { /* ctx: index, fangorn, gateway, auth, origin, env */ },
+  }],
+});
+```
+
+Unknown routes go to the `ASSETS` binding when there is one, so the Worker can serve your site at `/` beside the API.
+
+### Checking what publishers send
+
+An app that follows publishers it doesn't know can check every record. `CONFIG.schema` (JSON Schema 2020-12) and
+`CONFIG.rules` apply to every record; each type in `CONFIG.types` can add its own:
+
+```json
+{
+  "types": {
+    "game": { "description": "a self-contained HTML page", "schema": { "type": "object", "required": ["title"] },
+              "rules": [{ "check": "0xabc…/checks/no-network", "with": {} }] }
+  }
+}
+```
+
+A rule names a **check**: a record of type `check` whose `payload.src` is a JS bundle exporting
+`validate(record, { publisher, repo, file, params }) → true | "reason"`. At deploy, every check is built into one
+Worker with no bindings or secrets, called over a service binding. Checks run at `/publish` before any gas, and on
+every record the index takes in. Only records that pass are served; the view lists the rest under `refused` with
+reasons. `/api.json` lists the resolved checks by CID, so anyone can rerun them over the stitch and get the same
+verdicts. See [View API: checks](/reference/view-api#checks).
+
+### Selling from your own Worker
+
+`CONFIG.x402` prices routes as on a hosted view, with your own `payTo`:
+
+```json
+"x402": { "payTo": "0x…", "routes": { "GET /search": "$0.001", "POST /mcp/*": "$0.01" } }
+```
+
+The default facilitator is `https://x402.org/facilitator` (Base Sepolia only); set `facilitator` for mainnet.
+
+## The pool
+
+The pool runs any number of apps in one Worker: one Durable Object each, with its own SQLite index, config, gas key and
+minute alarm. Adding an app is an API call:
+
+```bash
+A="authorization: Bearer $ADMIN_TOKEN"
+curl -X PUT https://<pool>/_pool/apps/my-app -H "$A" -d '{ "follow": ["0x…/shop"] }'
+curl https://<pool>/apps/my-app/search?q=table
+```
+
+It's what fangorn.network runs hosted views on. It doesn't run `rules` or `index: "repos"`; those need a Worker of
+their own. Admin API: [View API: the pool](/reference/view-api#the-pool).
+
+## Building on the protocol directly
+
+Under westmarch is the SDK's `subscribe` and the **stitcher**: one block recording the head of every repo you follow,
+rebuilt from the update log. If you're building something that isn't a search index (a game state, a feed, a
+reducer over many publishers' moves), start there: [Protocol: indexes](/protocol/indexes).
+
+## Examples
+
+- **[The internet slop warehouse](https://github.com/fangorn-network/internet-slop-warehouse)**: browser games built
+  from parts anyone publishes, with checks on every part, a site, and an index that searches inside each one.
+- **westmarch `examples/`**: shared agent memory, a game with no server, a referee checkpoint a spectator verifies.

@@ -68,7 +68,7 @@
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
-  padding: 56px 32px 80px;
+  padding: clamp(28px, 4vw, 52px) var(--gutter) 56px;
 }
 
 .welcome { margin-bottom: 40px; }
@@ -119,7 +119,7 @@
 
 .accountPanel {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 16px;
 }
 
@@ -318,7 +318,7 @@ a.fieldValueMono:hover { color: var(--hi); }
   width: min(620px, calc(100vw - 32px));
   /* The directory can be 40 namespaces long — cap the box and scroll inside it so
      the modal never grows past the viewport. */
-  max-height: min(72vh, 720px);
+  max-height: min(88dvh, 760px);
   padding: 0;
   color: var(--text);
   background: var(--s1);
@@ -329,8 +329,8 @@ a.fieldValueMono:hover { color: var(--hi); }
   z-index: 201;
 }
 
-.modal[open] { animation: modalIn 0.25s cubic-bezier(0.3, 1.3, 0.5, 1); }
-@keyframes modalIn { from { opacity: 0; transform: translateY(12px) scale(0.97); } }
+.modal[open] { display: flex; flex-direction: column; animation: modalIn 0.16s ease-out; }
+@keyframes modalIn { from { opacity: 0; transform: translateY(6px) scale(0.99); } }
 
 .scrim {
   position: fixed;
@@ -361,11 +361,24 @@ a.fieldValueMono:hover { color: var(--hi); }
 
 .modalHead .colTitle { margin-right: auto; }
 
+.modalFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 16px;
+  padding: 12px 24px 15px;
+  border-top: 1px solid var(--line);
+}
+.modalFoot p { flex: 1 1 200px; margin: 0; overflow-wrap: anywhere; }
+.fileSize { color: var(--sub); white-space: nowrap; font-size: 0.875rem; }
+
+
 .modalBody {
   padding: 24px;
-  /* 100% of the modal's max-height minus the header row. */
-  max-height: calc(min(72vh, 720px) - 53px);
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 
   /* The default scrollbar is a bright slab against a near-black panel. Thin it and
      tint it to the panel's own lines. `scrollbar-*` covers Firefox and modern
@@ -461,11 +474,12 @@ a.fieldValueMono:hover { color: var(--hi); }
 /* Buttons that sit side by side under a field rather than stacked. */
 .btnRow {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.btnRow .ghostBtn { margin-top: 10px; }
+.btnRow .ghostBtn { margin-top: 0; }
 
 /* Namespace chips in the publisher directory. Wrap rather than scroll — a publisher
    with many namespaces should get taller, not hide them behind a scrollbar. */
@@ -743,7 +757,6 @@ a.fieldValueMono:hover { color: var(--hi); }
 @media (max-width: 720px) {
   .topbar { padding: 0 20px; }
   .userChip { display: none; }
-  .main { padding: 40px 20px 64px; }
 }
 
 /* ── hub ─────────────────────────────────────────────────────────────────── */
@@ -925,7 +938,7 @@ details > summary.h2 { cursor: pointer; }
 }
 
 /* ── Account tabs ──────────────────────────────────────────────────────────
-   Buying and Publishing: an underline on the current one, links so the tab is in the URL. */
+   Publishing and Token: an underline on the current one, links so the tab is in the URL. */
 
 .tabs {
   display: flex;
@@ -1059,6 +1072,9 @@ details > summary.h2 { cursor: pointer; }
 
 @media (max-width: 640px) {
   .hideSm { display: none; }
+  .modalHead { padding: 14px 16px; }
+  .modalBody { padding: 16px; }
+  .modalFoot { padding-inline: 16px; }
   .table th, .table td { padding-inline: 12px; }
 }
 
@@ -1074,10 +1090,10 @@ details > summary.h2 { cursor: pointer; }
   border-radius: 24px 0 0 24px;
 }
 
-.drawer[open] { animation: drawerIn 0.25s cubic-bezier(0.2, 0.9, 0.3, 1); }
-@keyframes drawerIn { from { transform: translateX(32px); opacity: 0; } }
+.drawer[open] { animation: drawerIn 0.18s ease-out; }
+@keyframes drawerIn { from { transform: translateX(12px); opacity: 0; } }
 
-.drawer .modalBody { max-height: calc(100dvh - 53px); }
+
 
 .drawerHead {
   margin: 22px 0 4px;
@@ -1101,3 +1117,347 @@ details > summary.h2 { cursor: pointer; }
   .drawer[open] { animation: none; }
 }
 .drawerFoot { margin-top: 22px; }
+
+.accountHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.accountHeader .h1 { margin: 0; }
+.networkLabel { color: var(--sub); font-size: 0.875rem; }
+.accountHeader + .tabs { margin-top: 18px; }
+.modalBody .btnRow + .btnRow { margin-top: 16px; }
+.modalBody .input + .input { margin-top: 8px; }
+.modalBody input[type="file"] { max-width: 100%; }
+
+.accountNotice, .emptyState {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 16px 20px;
+  margin-bottom: 14px;
+  background: var(--s1);
+  color: var(--sub);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+
+.emptyState {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: clamp(24px, 4vw, 36px);
+}
+
+.accountDetails { margin-top: 18px; border-top: 1px solid var(--line2); }
+.accountDetails > summary { cursor: pointer; font-weight: 650; padding-block: 12px; }
+.accountDetails > summary:hover { color: var(--hi2); }
+
+.repoHeading { min-width: 0; overflow-wrap: anywhere; }
+.repoHeading .h2 { margin-top: 4px; }
+
+.publishNotice {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--s3);
+  color: var(--sub);
+  font-size: 0.9375rem;
+}
+
+.apiPanel { max-width: 48rem; margin-bottom: 28px; }
+.apiPanel + .apiPanel { padding-top: 22px; border-top: 1px solid var(--line2); }
+.apiPanel .cmd { flex-wrap: wrap; }
+.apiPanel .cmd pre { flex-basis: 100%; }
+.controlNote { margin-top: 10px; font-size: 0.875rem; color: var(--sub); }
+
+.agentChoices { display: flex; flex-wrap: wrap; gap: 8px; }
+.agentChoices button { display: inline-flex; align-items: center; gap: 6px; }
+.agentChoices button[aria-pressed="true"] { border-color: var(--hi); background: var(--s3); color: var(--ink); }
+
+.publicTitle { overflow-wrap: anywhere; }
+.repoMeta { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--sub); }
+.repoActions { margin-top: 16px; }
+.collectionHead { justify-content: space-between; align-items: center; gap: 8px 12px; }
+.collectionHead h3 { overflow-wrap: anywhere; }
+.recordFields {
+  display: grid;
+  grid-template-columns: fit-content(30%) minmax(0, 1fr);
+  gap: 4px 14px;
+  margin-top: 8px;
+  font-size: 0.9375rem;
+}
+.recordFields > div { display: contents; }
+.recordFields dt, .recordFields dd { overflow-wrap: anywhere; }
+.fieldLink { display: inline; white-space: normal; }
+
+/* ── Account: one screen ───────────────────────────────────────────────────
+   The app card is the page's one job: copy a command. Usage sits at the bottom. */
+
+.appCard {
+  background: var(--s1);
+  border: 1px solid var(--line2);
+  border-radius: 18px;
+  padding: 20px 22px;
+  margin: 8px 0 44px;
+}
+
+.appCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.appStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--sub);
+}
+
+.appCardFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.planStrip {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr auto;
+  align-items: center;
+  gap: 16px 28px;
+  margin-top: 44px;
+  padding: 18px 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+.planName, .planAction { display: flex; flex-direction: column; gap: 4px; }
+.planAction { align-items: flex-end; text-align: right; }
+.usageItem .meterTrack { margin-bottom: 6px; }
+
+@media (max-width: 720px) {
+  .planStrip { grid-template-columns: 1fr; }
+  .planAction { align-items: flex-start; text-align: left; }
+}
+
+/* ── Apps ─────────────────────────────────────────────────────────────────── */
+
+.appItem {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+}
+
+.appRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.appLinks { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.appLinks .inlineValue { flex-wrap: wrap; gap: 8px; }
+
+.upgradeBox { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+
+/* New app: follow rules for anyone's repos (Apps.jsx RuleBuilder), and the ones added so far. */
+.ruleBuilder { display: grid; gap: 8px; }
+.ruleBuilder .agentChoices { margin: 0; }
+.ruleList {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.ruleList li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--text);
+  padding: 6px 10px;
+  background: var(--s2);
+  border: 1px solid var(--line2);
+}
+.linkBtn {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--sub);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.linkBtn:hover:not(:disabled) { color: var(--hi); }
+
+/* Your apps: the balance apps run on, and its top-up buttons. */
+.balanceRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  background: var(--s2);
+  border: 1px solid var(--line2);
+}
+.topUp { display: grid; gap: 4px; }
+
+/* ── The account's one card: three tabs (connect, publish, consume) with the app's status beside them ── */
+.useHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.useTabs { margin: 0; border-bottom: 0; flex-wrap: wrap; }
+button.tab { background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
+button.tabOn { border-bottom-color: var(--hi); }
+/* A link-button inside running text: the sentence's size, the link colour. */
+.linkBtn.inlineLink { font-size: inherit; color: var(--hi2); }
+.linkBtn.inlineLink:hover { color: var(--hi); }
+
+/* Access: public or paid, and what a paid app would earn (src/Apps.jsx AccessField). */
+.priceInput { width: 110px; }
+.earnings {
+  margin: 10px 0 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+}
+.earnings p { margin: 6px 0 0; }
+.sliderRow {
+  display: grid;
+  grid-template-columns: 90px 1fr 110px;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.sliderRow input[type='range'] { accent-color: var(--hi); width: 100%; }
+.sliderValue { font-size: 13px; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+.pricingEdit { margin: 8px 0 12px; }
+textarea.input { resize: vertical; font: inherit; }
+
+/* Your data (MyData.jsx): search on top, repos on the left, the open one's records on the right, drop anywhere */
+.files { min-width: 0; }
+.files .toolbar { margin-bottom: 4px; }
+.files .heroNote { margin: 0 0 14px; }
+.files .repoTitle { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.files .repoTitle .h2 { margin: 0; overflow-wrap: anywhere; }
+.fileActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.folderFoot { margin-top: 14px; }
+.pendingFiles { list-style: none; margin: 0 0 10px; padding: 0; opacity: 0.6; }
+.pendingFiles li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 16px; border: 1px dashed var(--line2); border-radius: 10px; }
+.pendingFiles li + li { margin-top: 6px; }
+.files { margin-top: 24px; }
+.crumb { color: var(--sub); font-weight: 600; }
+.crumb:hover { color: var(--hi2); }
+@media (max-width: 640px) {
+  .files .toolbar { flex-wrap: wrap; gap: 10px; }
+  .fileActions { justify-content: flex-start; }
+}
+.account { max-width: 960px; }
+.accountBar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-bottom: 8px; }
+.accountBar .input { width: auto; }
+.stuff { margin-bottom: 40px; }
+.hero { display: flex; gap: 8px; align-items: center; }
+.heroInput {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 20px;
+  font: inherit;
+  font-size: 1.15rem;
+  color: var(--text);
+  background: var(--s1);
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  outline: none;
+}
+.heroInput:focus { border-color: var(--hi); }
+.heroInput:disabled { opacity: 0.6; }
+.heroNote { margin: 8px 4px 20px; color: var(--sub); font-size: 0.85rem; }
+.tiles { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tileFace {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--s1);
+}
+.tileFace img { width: 100%; height: 100%; object-fit: cover; }
+.tileFace .skeleton { width: 100%; height: 100%; border-radius: 0; }
+.tile:hover .tileFace, .tile:focus-visible .tileFace { border-color: var(--hi); }
+.tileText { padding: 12px; font-size: 0.8rem; line-height: 1.35; color: var(--sub); display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; align-self: start; }
+.tileKind { color: var(--sub); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.tileName { font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tilePending { cursor: default; opacity: 0.6; }
+.dropHint {
+  width: 100%;
+  padding: 48px 24px;
+  border: 2px dashed var(--line2);
+  border-radius: 14px;
+  background: none;
+  color: var(--sub);
+  font: inherit;
+  cursor: pointer;
+}
+.dropHint:hover { border-color: var(--hi); color: var(--text); }
+.dropCover {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  border: 3px dashed var(--hi);
+  pointer-events: none;
+  font-size: 1.3rem;
+  color: var(--text);
+}
+.preview { display: block; width: 100%; max-height: 360px; min-height: 120px; object-fit: contain; border-radius: 8px; background: var(--s1); margin-bottom: 12px; }
+.noteText { white-space: pre-wrap; line-height: 1.5; margin: 0 0 12px; }
+
+/* Agents (Agents.jsx) */
+.tokenList { list-style: none; margin: 0; padding: 0; }
+.tokenList .appRow .controlNote { flex: 1; }
+
+/* The account page's top bar: the MCP endpoint and New token, for the visit most people make. */
+.connectStrip { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 10px; }
+.connectStrip .fieldLabel { margin: 0; }
+.connectStrip .fieldValueMono { word-break: break-all; }
+.tabs button.tab { background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
+.tabs button.tabOn { border-bottom-color: var(--hi); }

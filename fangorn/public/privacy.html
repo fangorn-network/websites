@@ -5,60 +5,127 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Privacy Policy — Fangorn</title>
+    <script src="/theme.js"></script>
     <style>
-      @import url('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500&display=swap');
+      /* ponytail: a static page outside the Vite build, so the few tokens it uses are copied from src/index.css. */
+      /* Latin only, served from public/fonts/ (copied from @fontsource-variable): no request to Google Fonts. */
+      @font-face { font-family: 'Bricolage Grotesque Variable'; font-style: normal; font-display: swap; font-weight: 200 800; src: url(/fonts/bricolage-grotesque-latin-opsz-normal.woff2) format('woff2-variations'); }
+      @font-face { font-family: 'Figtree Variable'; font-style: normal; font-display: swap; font-weight: 300 900; src: url(/fonts/figtree-latin-wght-normal.woff2) format('woff2-variations'); }
+      :root {
+        --bg: #eef3ec; --s1: #ffffff; --line: #d9e3d7;
+        --text: #17251e; --sub: #4c5f55; --dim: #8a9b91; --ink: #17251e;
+        --hi: #2f7d55; --hi2: #236343;
+        --sans: 'Figtree Variable', system-ui, sans-serif;
+        --display: 'Bricolage Grotesque Variable', 'Figtree Variable', sans-serif;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --bg: #0f1a15; --s1: #16241d; --line: #26392e;
+        --text: #e3ece5; --sub: #a2b6a9; --dim: #6f8679; --ink: #f1f6f2;
+        --hi: #4f9a72; --hi2: #78b593;
+        color-scheme: dark;
+      }
       *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
       body {
-        font-family: 'Geist', 'Inter', sans-serif;
-        background: #08080a; color: #dddbe8;
-        font-size: 14px; line-height: 1.7;
+        font-family: var(--sans); font-size: 16px; line-height: 1.65;
+        background: var(--bg); color: var(--text);
         -webkit-font-smoothing: antialiased;
       }
-      main { max-width: 680px; margin: 0 auto; padding: 64px 24px 96px; }
-      h1 { font-size: 28px; font-weight: 500; letter-spacing: -0.02em; }
-      h2 { font-size: 15px; font-weight: 500; margin: 36px 0 10px; }
-      p, li { color: #9a97ad; }
-      ul { margin: 8px 0 0 18px; }
+      main { max-width: 680px; margin: 0 auto; padding: 56px clamp(16px, 4vw, 40px) 96px; }
+      .back { display: inline-block; margin-bottom: 36px; font-weight: 600; font-size: 14px; color: var(--sub); }
+      h1 { font: 800 clamp(2rem, 5vw, 2.6rem)/1.1 var(--display); letter-spacing: -0.02em; color: var(--ink); }
+      .meta { color: var(--dim); font-size: 14px; margin-top: 10px; }
+      .lede { margin-top: 24px; font-size: 18px; color: var(--sub); }
+      h2 { font: 700 1.2rem/1.3 var(--display); color: var(--ink); margin: 40px 0 10px; }
+      p, li { color: var(--sub); }
+      p + p { margin-top: 12px; }
+      ul { margin: 10px 0 12px 20px; }
       li { margin-bottom: 6px; }
-      a { color: #a78bfa; text-decoration: none; }
-      a:hover { text-decoration: underline; }
-      .meta { color: #6b6880; font-size: 12px; margin-top: 8px; }
-      .back { display: inline-block; margin-bottom: 32px; color: #6b6880; font-size: 12px; }
+      li strong { color: var(--text); font-weight: 600; }
+      code { font-size: 0.92em; }
+      a { color: var(--hi); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+      a:hover { color: var(--hi2); }
+      .back { text-decoration: none; }
+      .back:hover { color: var(--ink); }
+      .note { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--s1); }
     </style>
   </head>
   <body>
     <main>
-      <a class="back" href="/">← Fangorn Network</a>
+      <a class="back" href="/">← Fangorn</a>
       <h1>Privacy Policy</h1>
-      <p class="meta">Last updated: July 31, 2026</p>
+      <p class="meta">Last updated: December 9, 2026</p>
+      <p class="lede">Fangorn LLC runs fangorn.network and sepolia.fangorn.network. You can browse and search without an account. We only hold data about you once you sign in.</p>
 
-      <h2>Cookies</h2>
-      <p>We do not set cookies. We use no advertising, retargeting, or cross-site tracking of any kind, and we do not sell or share personal data with third parties for those purposes.</p>
-      <p>If you sign in, our authentication provider (Privy) stores session data in your browser's local storage so you stay logged in. Clearing your browser storage signs you out.</p>
+      <h2>Public data is public</h2>
+      <p>What you publish to a public repo, and your wallet address, is public. It's recorded on the blockchain and in public storage (IPFS, pinned through <a href="https://pinata.cloud">Pinata</a>). We can't change or delete it once it's there.</p>
 
-      <h2>Account data</h2>
-      <p>If you sign up through Privy, we collect and store:</p>
+      <h2>Private data</h2>
+      <p>Your <code>me</code> repo, your other private repos, and private apps are encrypted before they're stored. Some things stay visible and public: each record's id, type and size, when it was published, and your wallet address.</p>
+      <p>This is not end-to-end encryption. Fangorn holds the keys. We decrypt your private data to:</p>
       <ul>
-        <li>the email address you sign up with, and</li>
-        <li>your wallet address (whether you connect an existing wallet or Privy creates one for you).</li>
+        <li>show it to you on your account page, and to agents using your Fangorn token,</li>
+        <li>make it searchable: the text is turned into search vectors by <a href="https://developers.cloudflare.com/workers-ai/">Cloudflare Workers AI</a>, and</li>
+        <li>answer a paid call to a private app you've put a price on. Whoever pays gets that call's answer, decrypted.</li>
       </ul>
-      <p>We use these solely to identify your account, associate it with your data and usage, and contact you about the service. Authentication is handled by Privy — see the <a href="https://www.privy.io/privacy-policy">Privy privacy policy</a>. If you never sign up, we collect none of this.</p>
-      <p>Note that on-chain activity — including your wallet address and any transactions you make — is public by nature and permanently recorded on the blockchain. We cannot delete or modify it.</p>
+      <p>We don't read your private data for any other reason, except where the law requires it.</p>
 
-      <h2>Analytics</h2>
-      <p>We use Cloudflare Web Analytics to measure aggregate traffic (page views, referrers, country, general device type). It is cookieless, does not fingerprint visitors, and does not track you across sites. See <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>.</p>
+      <h2>Signing in</h2>
+      <p>Sign-in is handled by <a href="https://www.privy.io/privacy-policy">Privy</a>. When you sign in we hold:</p>
+      <ul>
+        <li>the email address you sign in with, and</li>
+        <li>your wallet address. If you sign in with email, Privy creates a wallet for you.</li>
+      </ul>
+      <p>To publish for you, Fangorn adds a signer to your Privy wallet when you first publish. It can sign Fangorn data updates and nothing else. You can copy your wallet's private key from your account page at any time.</p>
+      <p>If you connect your own wallet, the connection may go through <a href="https://walletconnect.com/privacy">WalletConnect</a>, which sees your IP address. WalletConnect also sees it when the sign-in window loads its list of wallets.</p>
+
+      <h2>What we keep for your account</h2>
+      <ul>
+        <li><strong>Usage and plan:</strong> how much you publish and store each month, your plan, your app balance, and your last 100 payments.</li>
+        <li><strong>Tokens:</strong> the Fangorn tokens you create for agents, and what each is allowed to do. Tokens are stored only as hashes.</li>
+        <li><strong>App permissions:</strong> when you let an app publish for you, we keep which app, which repos, its daily limit and how many times it has signed.</li>
+        <li><strong>Apps you run:</strong> each app's settings, what it follows, and the wallet that owns it. A request for a dedicated deployment is recorded in our deployment repository on GitHub, with the wallet that asked, the plan, and the payment transaction.</li>
+      </ul>
+      <p>We use this to run the service, enforce limits, bill you, and contact you about your account. We don't sell it or use it for advertising.</p>
+
+      <h2>Agents and other people's apps</h2>
+      <p>When an agent uses Fangorn's MCP server with your token, we handle its requests like the account page's. When you call another publisher's app through Fangorn's index, the call goes to that app without your credentials. Its operator sees the request, and their own terms apply.</p>
+
+      <h2>Payments</h2>
+      <p>Payments are made in USDC on Base using x402 and settled by a third-party facilitator (<a href="https://payai.network">PayAI</a>). Payments are blockchain transactions, so the wallets and amounts are public. A payment for a call to someone's app goes to that app's owner. We never see or store card details.</p>
+
+      <h2>Blockchain reads</h2>
+      <p>Your browser reads the blockchain through public RPC providers (<a href="https://publicnode.com">publicnode</a> and <a href="https://base.org">base.org</a>). They see your IP address and which wallets and contracts are being read.</p>
+
+      <h2>Cookies and browser storage</h2>
+      <p>We don't set cookies, and we don't use analytics, advertising or cross-site tracking. Fonts are served from our own site. The site saves a few things in your browser's storage: your light/dark choice and some cached account data so pages load faster. Privy stores your sign-in session there too. Clearing your browser storage removes all of it and signs you out.</p>
 
       <h2>Logs</h2>
-      <p>Our hosting and API infrastructure keeps standard server logs (IP address, timestamp, request path, user agent) for security and debugging. These are retained for a limited period and not used to build profiles.</p>
+      <p>Our hosting on Cloudflare keeps standard request logs (IP address, time, path, user agent) for a limited time, for security and debugging.</p>
+
+      <h2>Who processes your data</h2>
+      <ul>
+        <li><strong>Cloudflare:</strong> hosting, storage of account data and private data, search (Workers AI), logs.</li>
+        <li><strong>Privy:</strong> sign-in and wallets.</li>
+        <li><strong>Pinata:</strong> storage of published files on IPFS.</li>
+        <li><strong>PayAI:</strong> payment settlement.</li>
+        <li><strong>GitHub:</strong> dedicated deployment requests.</li>
+        <li><strong>WalletConnect and RPC providers:</strong> wallet connections and blockchain reads, as above.</li>
+      </ul>
+      <p>These companies are in the United States. If you're elsewhere, your data is transferred there.</p>
+
+      <h2>How long we keep it</h2>
+      <p>We keep account data while your account is open. When you ask us to delete your account, we delete your email, wallet link, tokens and usage records, except what the law requires us to keep, such as payment records. Anything on the blockchain or IPFS, including the encrypted copies of your private data, stays there and can't be removed.</p>
 
       <h2>Your rights</h2>
-      <p>You can request access to, correction of, or deletion of your account data at any time by emailing us. Deleting your account removes your email and wallet association from our systems; it cannot remove data already published on-chain or to a public network.</p>
+      <p>You can disconnect an app or revoke a token at any time from your account page. You can also email us to get a copy of your account data, correct it, delete it, or object to how we use it. Depending on where you live (for example the EU, the UK or California), you have these rights by law. We process your data to provide the service you signed up for and to meet legal obligations. You can complain to your local data protection authority.</p>
+      <p>Fangorn isn't for anyone under 18.</p>
 
       <h2>Changes</h2>
-      <p>If this policy changes materially, we will update the date above and, for signed-up users, notify you by email.</p>
+      <p>When this policy changes, we'll update the date above.</p>
 
       <h2>Contact</h2>
-      <p><a href="mailto:fangorn@fangorn.network">fangorn@fangorn.network</a></p>
+      <p>Fangorn LLC · <a href="mailto:fangorn@fangorn.network">fangorn@fangorn.network</a></p>
     </main>
   </body>
 </html>

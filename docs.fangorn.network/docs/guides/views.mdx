@@ -1,0 +1,126 @@
+---
+title: Create a view
+slug: /views
+---
+
+# Create a view
+
+A **view** follows a set of repos, indexes their records, and serves them: semantic and keyword search, an MCP
+server, a JSON API, and a page to share. It holds no data of its own. Everything it serves comes from the repos it
+follows, so you can make a view over your own repos, over anyone else's, or both.
+
+Fangorn hosts views for you, in westmarch's pool. The API calls them **apps** and the website calls them **views**.
+
+## Make one
+
+<details open>
+<summary>From an agent</summary>
+
+With `https://fangorn.network/mcp` and a token that can do **Everything**:
+
+> Make a view called "Bay Area tide pools" that follows my `tidepools` repo and every repo named `tidepool-photos`.
+
+The agent calls `create_app`:
+
+| Argument | |
+|---|---|
+| `name` | A short title. Its URL name is made from it |
+| `follow` | Rules: what it serves ([below](#follow-rules)) |
+| `description` | What it is, for agents that connect and for its registry listing (up to 500 characters) |
+| `price` | Dollars a call, paid to you. Omit for free ([Price a view](/pricing)) |
+| `private` | `true` seals what's published through it and keeps it out of the registry. Fixed once made |
+
+`update_app` changes `follow`, `description`, `price`, or pauses it; `remove_app` removes it.
+
+</details>
+
+<details open>
+<summary>Over HTTP</summary>
+
+```bash
+curl -s https://fangorn.network/api/apps \
+  -H "authorization: Bearer $FANGORN_TOKEN" -H 'content-type: application/json' \
+  -d '{ "name": "tidepools", "title": "Bay Area tide pools", "network": "baseSepolia",
+        "follow": ["0xYOU/tidepools", "tidepool-photos"],
+        "instructions": "Tide pool surveys around the Bay Area. Each record is one visit." }'
+```
+
+| Field | |
+|---|---|
+| `name` | Required. Lowercase letters, digits and dashes, up to 50. The view's name becomes `<name>-sepolia` on Base Sepolia |
+| `network` | Required. `baseSepolia` |
+| `follow` | Required. Up to 50 rules ([below](#follow-rules)) |
+| `title` | What agents and the page call it |
+| `instructions` | Told to agents when they connect to its MCP, and used as its description in the registry |
+| `prices` | Per-route prices ([Price a view](/pricing)) |
+| `private` | `true` for a private view. Only at creation |
+| `publishPerDay` | Publishes a day it relays for you. Defaults to your tier's allowance |
+
+`PATCH /api/apps/<name>` changes it; `DELETE` removes it; `POST /api/apps/<name>/pause`, `resume` and `run`. See the
+[HTTP reference](/reference/http#apps).
+
+</details>
+
+Or use **Account → Views → New view** on [fangorn.network](https://fangorn.network).
+
+The answer has the view's `name` (use it in later calls), its `url` and its `mcp` URL.
+
+## Follow rules
+
+| Rule | Follows |
+|---|---|
+| `0xabc…/notes` | One repo |
+| `0xabc…/*` | Everything that publisher publishes (except their private `me`) |
+| `0xabc…/lb-*` | That publisher's repos starting with `lb-` |
+| `notes` | Every repo named `notes`, from anyone |
+| `lb-*` | Every repo starting with `lb-`, from anyone |
+
+Rules naming a publisher other than you need that repo to exist already (a typo would index nothing). Your own repos
+can be new: following one is how it starts. A view also follows `<you>/<its name>`, the repo its registry listing is
+bound in ([Get discovered](/find#how-a-view-gets-listed)).
+
+Rules across every publisher are how an app works without owning its data: a new publisher of `tidepool-photos` shows
+up in the view on its own, with nothing to approve.
+
+## What a view serves
+
+Each view is served at `https://fangorn.network/apps/<name>` (and at `https://<name>.fangorn.network` when it has a
+hostname of its own; the `url` in the answer says which).
+
+| Route | |
+|---|---|
+| `GET /api.json` | What it is: name, repos, types, MCP URL, prices, connect link |
+| `GET /search?q=` | Records ranked by meaning and keywords (hybrid) |
+| `GET /centroids.json` | The **gist**: its records clustered by meaning. Always free |
+| `GET /records/{publisher}/{repo}/{id}` | One record's current version, read live from the chain and IPFS |
+| `GET /file/{publisher}/{repo}/{id}` | A record's file |
+| `GET /view.json` | Every record, and the stitch it was built from |
+| `POST /mcp` | MCP: `search`, `gist`, `repos`, `get`, and `publish` where it publishes |
+| `POST /publish` | Publishing into it ([Publish data](/publish#letting-your-users-publish)) |
+
+Exact shapes are in the [View API](/reference/view-api).
+
+## How it stays current
+
+Every minute, the view reads the chain's update log for the repos it follows. When a head moved, it reads only the
+new commits' diffs from IPFS, writes the changed records to its index, and embeds them
+([EmbeddingGemma-300m](https://huggingface.co/google/embeddinggemma-300m)). A publish through fangorn.network asks it
+to run at once, so new records are searchable in seconds. Keyword search finds records before their embeddings are
+done.
+
+The view's state is a **stitch**: one block naming the head of every repo it follows. Anyone can rebuild the same
+index from the chain and IPFS and compare: see [Protocol: indexes](/protocol/indexes).
+
+## Public or private
+
+A public view (the default) is listed in the registry, and anyone can search and read it. Records published through it
+are plaintext on IPFS.
+
+A private view encrypts everything published through it before it reaches IPFS or the chain, and isn't listed in the
+registry. Only you can read it, with your own token as the bearer on its MCP and routes. If you set a price, anyone can
+buy a single call's answer. See [Private data](/private).
+
+## Limits
+
+On the free tier you get three views besides your private personal one. A view on the free tier relays up to your
+monthly publish allowance. Numbers and paid tiers: [Pricing and limits](/reference/limits).

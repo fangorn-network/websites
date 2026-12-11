@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Terms of Service — Fangorn</title>
+    <script src="/theme.js"></script>
+    <style>
+      /* ponytail: a static page outside the Vite build, so the few tokens it uses are copied from src/index.css. */
+      /* Latin only, served from public/fonts/ (copied from @fontsource-variable): no request to Google Fonts. */
+      @font-face { font-family: 'Bricolage Grotesque Variable'; font-style: normal; font-display: swap; font-weight: 200 800; src: url(/fonts/bricolage-grotesque-latin-opsz-normal.woff2) format('woff2-variations'); }
+      @font-face { font-family: 'Figtree Variable'; font-style: normal; font-display: swap; font-weight: 300 900; src: url(/fonts/figtree-latin-wght-normal.woff2) format('woff2-variations'); }
+      :root {
+        --bg: #eef3ec; --s1: #ffffff; --line: #d9e3d7;
+        --text: #17251e; --sub: #4c5f55; --dim: #8a9b91; --ink: #17251e;
+        --hi: #2f7d55; --hi2: #236343;
+        --sans: 'Figtree Variable', system-ui, sans-serif;
+        --display: 'Bricolage Grotesque Variable', 'Figtree Variable', sans-serif;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --bg: #0f1a15; --s1: #16241d; --line: #26392e;
+        --text: #e3ece5; --sub: #a2b6a9; --dim: #6f8679; --ink: #f1f6f2;
+        --hi: #4f9a72; --hi2: #78b593;
+        color-scheme: dark;
+      }
+      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        font-family: var(--sans); font-size: 16px; line-height: 1.65;
+        background: var(--bg); color: var(--text);
+        -webkit-font-smoothing: antialiased;
+      }
+      main { max-width: 680px; margin: 0 auto; padding: 56px clamp(16px, 4vw, 40px) 96px; }
+      .back { display: inline-block; margin-bottom: 36px; font-weight: 600; font-size: 14px; color: var(--sub); }
+      h1 { font: 800 clamp(2rem, 5vw, 2.6rem)/1.1 var(--display); letter-spacing: -0.02em; color: var(--ink); }
+      .meta { color: var(--dim); font-size: 14px; margin-top: 10px; }
+      .lede { margin-top: 24px; font-size: 18px; color: var(--sub); }
+      h2 { font: 700 1.2rem/1.3 var(--display); color: var(--ink); margin: 40px 0 10px; }
+      p, li { color: var(--sub); }
+      p + p { margin-top: 12px; }
+      ul { margin: 10px 0 12px 20px; }
+      li { margin-bottom: 6px; }
+      li strong { color: var(--text); font-weight: 600; }
+      code { font-size: 0.92em; }
+      a { color: var(--hi); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+      a:hover { color: var(--hi2); }
+      .back { text-decoration: none; }
+      .back:hover { color: var(--ink); }
+      .note { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--s1); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="back" href="/">← Fangorn</a>
+      <h1>Terms of Service</h1>
+      <p class="meta">Last updated: December 9, 2026</p>
+      <p class="lede">These terms are an agreement between you and Fangorn LLC, which runs fangorn.network and sepolia.fangorn.network ("Fangorn"). By signing in, or by using Fangorn's API, MCP server or tokens, you agree to them.</p>
+
+      <h2>Who can use Fangorn</h2>
+      <p>You must be at least 18 and able to agree to these terms. If you use Fangorn for a company, you agree for it. You can't use Fangorn if you're on a U.S. sanctions list, or in a country or region under U.S. sanctions.</p>
+
+      <h2>Your account and tokens</h2>
+      <p>You're responsible for your account, your wallet, and every Fangorn token you create. What an agent or app does with your token counts as you doing it. Revoke a token you no longer trust from your account page.</p>
+      <p>Fangorn can sign Fangorn data updates from your Privy wallet, within your plan and the permissions you grant. It can't move your funds. You can export your wallet's private key at any time. Keeping it safe is up to you.</p>
+
+      <h2>Publishing is permanent</h2>
+      <p>Records you publish are signed by your wallet, anchored on the blockchain and stored on IPFS. Neither you nor Fangorn can change or delete them once they're there. We can stop indexing, serving or following them, but copies may remain. Private data is encrypted, but its record ids, types and sizes are public. See the <a href="/privacy.html">Privacy Policy</a> for who can read what.</p>
+
+      <h2>Your content</h2>
+      <p>You keep the rights you have in what you publish. You give Fangorn a worldwide, royalty-free license to store, copy, index, search, decrypt (for private data, as the Privacy Policy describes) and serve it, as needed to run the service. For public data, this includes showing it to anyone. This license lasts as long as Fangorn hosts or serves the content.</p>
+      <p>You're responsible for what you publish. You confirm you have the right to publish it, and that publishing it doesn't break the law or anyone's rights.</p>
+
+      <h2>What you can't do</h2>
+      <ul>
+        <li>Publish anything illegal, or anything that infringes someone else's copyright, trademark, privacy or other rights.</li>
+        <li>Publish other people's personal data without a legal right to, or anything that sexualizes minors.</li>
+        <li>Publish malware, or use Fangorn to defraud, harass or spam anyone.</li>
+        <li>Get around plan limits, payments, rate limits or security, or overload the service.</li>
+        <li>Use Fangorn in violation of sanctions or export laws.</li>
+      </ul>
+      <p>We can remove content from our index and our apps, pause apps, revoke tokens, or close accounts that break these terms, with or without notice.</p>
+
+      <h2>Copyright complaints</h2>
+      <p>If you believe content on Fangorn infringes your copyright, email <a href="mailto:fangorn@fangorn.network">fangorn@fangorn.network</a> with: the work, where the content is (repo and record), your contact details, a statement that you believe in good faith the use isn't authorized, and a statement under penalty of perjury that your notice is accurate and that you own the right or act for its owner. We'll stop serving infringing content and may close repeat infringers' accounts. Content already on the blockchain or IPFS can't be erased.</p>
+
+      <h2>Plans and payments</h2>
+      <ul>
+        <li>Prices and plan limits are on the <a href="/#/pricing">pricing page</a>. We can change them. Changes don't apply to payments already made.</li>
+        <li>Payments are in USDC on Base, over x402. They're blockchain transactions: final, and not refundable, except where the law requires it or we made an error.</li>
+        <li>Apps beyond your free allowance are billed by use from your prepaid balance. When the balance runs out, those apps are paused until you top up.</li>
+        <li>When someone pays for a call to your app, the payment goes straight to your wallet. Fangorn takes no cut of it. You're responsible for any taxes on what you earn.</li>
+        <li>You pay any gas and network fees not covered by your plan.</li>
+      </ul>
+
+      <h2>Testnet</h2>
+      <p>sepolia.fangorn.network runs on Base Sepolia, a test network. It's for trying Fangorn out. Data, apps and accounts there can be reset or removed at any time. Test tokens have no value.</p>
+
+      <h2>Other people's apps and data</h2>
+      <p>Repos, apps, agent cards and MCP servers on Fangorn are made by their publishers, not by Fangorn. We don't check them and aren't responsible for them. Their publishers' own terms may apply.</p>
+
+      <h2>No warranty</h2>
+      <p>Fangorn is provided "as is" and "as available", without warranties of any kind, including fitness for a particular purpose, accuracy, and non-infringement. Blockchains, IPFS, Privy, payment facilitators and other services Fangorn depends on can fail, change or be unavailable. We don't guarantee the service will be uninterrupted or that data will always be retrievable.</p>
+
+      <h2>Limit of liability</h2>
+      <p>To the extent the law allows, Fangorn isn't liable for indirect, incidental, special, consequential or punitive damages, or for lost profits, data or funds. Our total liability for any claim about the service is limited to the greater of what you paid Fangorn in the 12 months before the claim, or $100.</p>
+      <p>You'll cover Fangorn's losses from claims caused by your content or by your breaking these terms.</p>
+
+      <h2>Ending</h2>
+      <p>You can stop using Fangorn and ask us to delete your account at any time. We can suspend or end your access if you break these terms or if we stop offering the service. The sections on permanence, your content's license, payments, no warranty and liability still apply after that.</p>
+
+      <h2>Changes</h2>
+      <p>We may update these terms. When we do, we'll update the date above. Using Fangorn after that means you accept the new terms.</p>
+
+      <h2>Law</h2>
+      <p>These terms are governed by the laws of the State of Wyoming, USA, without regard to its conflict-of-law rules. Disputes go to the state or federal courts in Wyoming, unless the law where you live gives you the right to sue at home.</p>
+
+      <h2>Contact</h2>
+      <p>Fangorn LLC · <a href="mailto:fangorn@fangorn.network">fangorn@fangorn.network</a></p>
+    </main>
+  </body>
+</html>
