@@ -9,6 +9,7 @@ import {
   getEmbeddedConnectedWallet,
 } from '@privy-io/react-auth';
 import { AuthContext } from './authContext';
+import { CHAIN } from './fangorn.js';
 
 // sessionStorage is per-tab and cleared when the tab closes, but survives a
 // reload — exactly the "re-auth on tab close, stay signed in on refresh"
@@ -71,8 +72,10 @@ export function PrivyAuthBridge({ children }) {
     [wallets, user?.wallet?.address],
   );
 
-  // Open Privy's funding flow for the signed-in user's wallet. Callers don't
-  // need to know the address; pass `options` to override chain/amount/asset.
+  // Open Privy's funding flow (card, exchange or another wallet) for the signed-in user's wallet: USDC on the site's
+  // chain by default, since that's what top-ups and paid calls spend. `options` overrides chain/amount/asset.
+  // Each method has to be switched on in the Privy dashboard (Wallets → Funding), for Base and USDC.
+  // → Privy's FundingResult ({ status: 'completed' | 'cancelled', … }), or undefined with no wallet.
   const fund = useCallback(
     (options) => {
       const address = user?.wallet?.address;
@@ -80,7 +83,7 @@ export function PrivyAuthBridge({ children }) {
         console.warn('No wallet to fund yet.');
         return Promise.resolve();
       }
-      return fundWallet({ address, options });
+      return fundWallet({ address, options: { chain: CHAIN, asset: 'USDC', amount: '20', ...options } });
     },
     [fundWallet, user?.wallet?.address],
   );
