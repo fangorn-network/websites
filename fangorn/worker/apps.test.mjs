@@ -1,6 +1,7 @@
 // Run: node worker/apps.test.mjs
 // /api/apps (worker/apps.js) over a pool that behaves like westmarch's: only the owner sees and changes their apps;
 // the plan caps publishing; prices become x402 paid to the owner; raw x402 and u- names are refused.
+import { BASE } from '@fangorn-network/westmarch/worker/mcp';
 import assert from 'node:assert';
 import { apps, route, routesOf, viewLimits } from './apps.js';
 import { setTiers, TIERS } from '../src/tiers.js';
@@ -96,8 +97,9 @@ const sold = await a.create(ME, { name: 'sold', network: 'baseSepolia', follow: 
   const m = routes['POST /mcp/*'], g = routes['GET /search'];
   assert.equal(m.serviceName, 'sold');
   assert.equal(m.description, 'Kelp surveys. Search e.g. "kelp near Monterey".');
-  assert.deepEqual(m.extensions.bazaar.info.input, { type: 'mcp', toolName: 'search', description: 'Find records by meaning and full-text relevance.', transport: 'streamable-http', inputSchema: m.extensions.bazaar.info.input.inputSchema, example: { query: 'kelp near Monterey' } });
-  assert.deepEqual(m.extensions.bazaar.info.input.inputSchema.required, ['query']);
+  assert.deepEqual(m.extensions.bazaar.info.input, { type: 'mcp', toolName: 'search', description: BASE.search.description, transport: 'streamable-http', inputSchema: m.extensions.bazaar.info.input.inputSchema, example: { query: 'kelp near Monterey' } });
+  assert.deepEqual(m.extensions.bazaar.info.input.inputSchema, BASE.search.inputSchema);
+  assert.deepEqual(Object.keys(g.extensions.bazaar.schema.properties.input.properties.queryParams.properties).sort(), ['k', 'keywords', 'mode', 'q', 'type']);
   assert.deepEqual(g.extensions.bazaar.info.input, { type: 'http', method: 'GET', queryParams: { q: 'kelp near Monterey' } });
 }
 assert.deepEqual(payToAsked, [YOU, ME]); // YOU: the private app sold above

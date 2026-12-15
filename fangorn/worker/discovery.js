@@ -2,28 +2,18 @@
 // (https://docs.x402.org/extensions/bazaar), in the shape @x402/extensions' declareDiscoveryExtension builds.
 // It names no facilitator: westmarch passes a route's description, serviceName and extensions into the 402 and on to
 // whichever facilitator settles (CONFIG.x402.facilitator). One that keeps a discovery catalog lists the app after a
-// paid call; one that doesn't ignores it.
+// paid call; one that doesn't ignores it. Tool descriptions and schemas are westmarch's own, at the version installed here.
+
+import { BASE } from '@fangorn-network/westmarch/worker/mcp';
 
 const SCHEMA = 'https://json-schema.org/draft/2020-12/schema';
 
-// westmarch's MCP search tool (src/indexer/mcp.js BASE.search), as agents see it in tools/list.
-const SEARCH_INPUT = {
-  type: 'object', required: ['query'], properties: {
-    query: { type: 'string', description: 'What to look for, in your own words' },
-    type: { type: 'string', description: 'Only records of this type' },
-    k: { type: 'integer', minimum: 1, maximum: 50, description: 'How many results (default 10)' },
-  },
-};
-const TOOLS = {
-  search: { description: 'Find records by meaning and full-text relevance.', inputSchema: SEARCH_INPUT },
-  get: {
-    description: "One record's current version, with its provenance.",
-    inputSchema: { type: 'object', required: ['publisher', 'repo', 'id'], properties: { publisher: { type: 'string' }, repo: { type: 'string' }, id: { type: 'string' } } },
-  },
-};
+// GET /search takes the MCP search tool's arguments, with `query` as `q`.
+const { query: q, ...searchArgs } = BASE.search.inputSchema.properties;
+const SEARCH_PARAMS = { q, ...searchArgs };
 
 const mcp = (toolName, example) => {
-  const tool = TOOLS[toolName] ?? { inputSchema: { type: 'object' } };
+  const tool = BASE[toolName] ?? { inputSchema: { type: 'object' } };
   return {
     info: { input: { type: 'mcp', toolName, ...(tool.description && { description: tool.description }), transport: 'streamable-http', inputSchema: tool.inputSchema, ...(example && { example }) } },
     schema: {
@@ -58,7 +48,7 @@ const query = (queryParams, properties = {}) => ({
 
 /** The bazaar extension for one priced route ("GET /search", "POST /mcp/*", …), or null for a route it can't describe. */
 export function bazaarOf(route, { example } = {}) {
-  if (route === 'GET /search') return query(example ? { q: example } : null, { q: { type: 'string' }, k: { type: 'integer' }, type: { type: 'string' } });
+  if (route === 'GET /search') return query(example ? { q: example } : null, SEARCH_PARAMS);
   if (route === 'GET /view.json') return query(null);
   if (route === 'POST /mcp' || route === 'POST /mcp/*') return mcp('search', example && { query: example });
   const tool = /^POST \/mcp\/([a-z0-9_-]+)$/.exec(route)?.[1];
