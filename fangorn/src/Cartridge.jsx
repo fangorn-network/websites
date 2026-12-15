@@ -1,5 +1,6 @@
 // The console: every view is a cartridge your agent plugs in. The cartridges are live views from the registry (the
-// ones whose app answers `gist`); the screen shows the tools it exposes and what its gist says it holds.
+// ones whose app answers `gist`); the screen shows the tools it exposes and what its gist says it holds. A registry
+// with no such views yet (mainnet, early on) shows its listed repos instead: carded ones first, `me` repos left out.
 // ponytail: SVG + CSS keyframes, one 4.5s loop; keying the rig on `n` restarts everything together, and each loop's
 // end (animationiteration: ejected) moves to the next cartridge.
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -38,8 +39,10 @@ function LabelName({ name, className }) {
 export default function Cartridge() {
   const listings = useListings();
   const [n, setN] = useState(0);
-  const views = listings ? [...listings.values()].filter((l) => l.holds) : [];
-  const list = views.length ? views : [PLACEHOLDER];
+  const all = listings ? [...listings.values()].filter((l) => l.repo !== 'me') : [];
+  const views = all.filter((l) => l.holds);
+  const repos = [...all.filter((l) => l.card), ...all.filter((l) => !l.card)];
+  const list = views.length ? views : repos.length ? repos : [PLACEHOLDER];
   const c = list[n % list.length], next = list[(n + 1) % list.length];
   const name = c.name || c.repo;
   const screen = (
@@ -50,6 +53,11 @@ export default function Cartridge() {
           <>
             <div className={styles.prompt}>&gt; create_app</div>
             <div className={styles.hit}>Your data goes here.</div>
+          </>
+        ) : !c.holds ? (
+          <>
+            <div className={styles.prompt}>&gt; read {c.repo}</div>
+            <div className={styles.holds}>{c.description || `${c.publisher.slice(0, 6)}…${c.publisher.slice(-4)}`}</div>
           </>
         ) : (
           <>

@@ -4,20 +4,22 @@ import { CopyButton } from './CopyButton';
 import { Cmd } from './Cmd';
 import styles from './Home.module.css';
 import { useAuth } from './authContext';
-import { DEFAULT_NET, isNet } from './fangorn';
-import { truncate, explorer, formatBytes } from './format';
-import { useApi } from './appsApi';
+import { DEFAULT_NET, isNet, useBalances } from './fangorn';
+import { formatUnits } from 'viem';
+import { truncate, explorer, txExplorer, formatBytes } from './format';
+import { useApi, useRates } from './appsApi';
 import { MyData } from './MyData';
 import { Tokens, ConnectDialog } from './Agents';
 import { SITE_MCP } from './clients';
 import { Views } from './Views';
+import { AddFunds, TopUp } from './Apps';
 import { usePublisher } from './account';
 
 // #/account: an interface to the protocol, not the product. Most people make a token here and come back rarely, so the
 // MCP endpoint and New token sit on top. Below, three tabs: Data (what you've added, searchable), Views (what you own
 // over it: your private view, made at sign-in by POST /api/me/app, and any others), Tokens (one per agent).
 // Data is a file explorer over every repo you have, private and public (MyData.jsx); #/account/data/<net>/<repo> opens one.
-// Wallet, usage against the free tier (src/tiers.js) and the CLI are in Settings.
+// Balance (where payments are on), wallet, usage against the free tier (src/tiers.js) and the CLI are in Settings.
 
 function Field({ label, children }) {
   return (
@@ -57,11 +59,51 @@ function Meter({ label, used, limit, format = (n) => n.toLocaleString() }) {
 const CLI = `npm i -g @fangorn-network/sdk
 fangorn init`;
 
-function Settings({ open, onClose, wallet, me }) {
+const usd = (n) => `$${(n ?? 0).toFixed(2)}`;
+const PAID_FOR = { topup: 'Top-up', publish: 'Publishes' };
+
+/**
+ * The apps balance, where payments are on (BILLING=metered): what's left, this month's spend by app, apps paused for
+ * want of balance, top-ups (with Add funds by card when the wallet is short), and the last few payments.
+ */
+function Balance({ me, onChanged, onFunded }) {
+  const rates = useRates();
+  const spend = Object.entries(me.spend ?? {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const payments = (me.payments ?? []).slice(0, 5);
+  return (
+    <Field label="Balance">
+      <div className={styles.inlineValue}>
+        <span className={styles.fieldValueMono}>{usd(me.balance)}</span>
+        <span className={styles.controlNote}>for views past the free ones, billed by use</span>
+      </div>
+      {me.stopped?.length > 0 && (
+        <p className={styles.formError} role="alert">Paused for want of balance: {me.stopped.join(', ')}. A top-up past {usd(rates?.minBalance ?? 1)} resumes them.</p>
+      )}
+      {spend.length > 0 && (
+        <span className={styles.controlNote}>This month: {spend.map(([name, v]) => `${name} ${usd(v)}`).join(' · ')}</span>
+      )}
+      <TopUp rates={rates} onDone={() => { onChanged(); onFunded(); }} />
+      {payments.length > 0 && (
+        <div className={styles.colText}>
+          {payments.map((p) => (
+            <div key={p.at + (p.tx ?? '')} className={styles.controlNote}>
+              {new Date(p.at).toLocaleDateString()} · {PAID_FOR[p.kind] ?? p.kind} {usd(p.usd)}
+              {p.tx && <> · <a className={styles.resLink} href={txExplorer(p.tx, DEFAULT_NET)} target="_blank" rel="noreferrer">tx ↗</a></>}
+            </div>
+          ))}
+        </div>
+      )}
+    </Field>
+  );
+}
+
+function Settings({ open, onClose, wallet, me, onChanged }) {
   const { exportKey } = useAuth();
+  const { balances, refresh } = useBalances();
   const t = me?.tier;
   return (
     <Modal open={open} onClose={onClose} title="Settings" side>
+      {t?.metered && <Balance me={me} onChanged={onChanged} onFunded={refresh} />}
       {me?.limits?.publishesPerMonth != null && (
         <Field label="Free tier">
           <Meter label="publishes this month" used={Math.min(me.usage.commits ?? 0, me.limits.publishesPerMonth)} limit={me.limits.publishesPerMonth} />
@@ -76,6 +118,10 @@ function Settings({ open, onClose, wallet, me }) {
         <div className={styles.inlineValue}>
           <span className={styles.fieldValueMono}>{truncate(wallet, 8, 6)}</span>
           <CopyButton text={wallet} className={styles.ghostBtnSm} />
+        </div>
+        <div className={styles.inlineValue}>
+          {balances?.usdc != null && <span className={styles.controlNote}>{Number(formatUnits(balances.usdc, 6)).toFixed(2)} USDC</span>}
+          <AddFunds onFunded={refresh} />
         </div>
         <a className={styles.resLink} href={explorer(wallet, DEFAULT_NET)} target="_blank" rel="noreferrer">View on Basescan ↗</a>
       </Field>
@@ -152,7 +198,7 @@ function Account({ path }) {
       {tab === 'views' && <Views key={ready} />}
       {tab === 'tokens' && <Tokens tick={made} onNew={() => setNewToken(true)} />}
       {newToken && <ConnectDialog onClose={() => setNewToken(false)} onMade={() => setMade((n) => n + 1)} />}
-      <Settings open={settings} onClose={() => setSettings(false)} wallet={wallet} me={me} />
+      <Settings open={settings} onClose={() => setSettings(false)} wallet={wallet} me={me} onChanged={refresh} />
     </main>
   );
 }

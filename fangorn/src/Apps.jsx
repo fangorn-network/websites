@@ -5,6 +5,7 @@ import { Modal } from './Modal';
 import { CopyButton } from './CopyButton';
 import { followRule } from './deploy';
 import { usdcIn } from './x402';
+import { DEFAULT_NET } from './fangorn';
 import { MAX_PRICE, MIN_PRICE, REPO_NAME, appTitle, describeFollow, followOf, priceError, slug, useApi, useApps, useRates, useTopUp } from './appsApi';
 
 // Your apps in the pool (worker/apps.js, /api/apps): the personal one (made at sign-in, follows your "me" repo) and the
@@ -134,23 +135,62 @@ function CardNote({ app, onBound }) {
   );
 }
 
-/** Top-up buttons for the apps balance, paid from the wallet's USDC. */
+// Circle's faucet: test USDC on Base Sepolia. Privy's card and exchange onramps only sell real USDC on mainnet.
+const FAUCET = 'https://faucet.circle.com';
+const TESTNET = DEFAULT_NET === 'baseSepolia';
+// Funds bought by card or sent from an exchange can take a few minutes to land: re-read the balance for a while after.
+const FUND_REREADS = [0, 10_000, 30_000, 60_000, 120_000];
+
+/**
+ * Puts USDC in the signed-in wallet. Mainnet: Privy's funding flow (card, exchange or another wallet), for `amount` USD
+ * if given. Base Sepolia: a link to Circle's faucet. `onFunded()` runs a few times after a completed funding, as
+ * the funds arrive.
+ */
+export function AddFunds({ amount, onFunded, label = 'Add funds' }) {
+  const { fundWallet, configured } = useAuth();
+  const [busy, setBusy] = useState(false);
+  if (TESTNET) {
+    return <a className={styles.ghostBtnSm} href={FAUCET} target="_blank" rel="noreferrer">Get test USDC ↗</a>;
+  }
+  async function fund() {
+    setBusy(true);
+    try {
+      const result = await fundWallet(amount ? { amount: String(Math.ceil(amount)) } : undefined);
+      if (result?.status === 'completed') for (const ms of FUND_REREADS) setTimeout(() => onFunded?.(), ms);
+    } catch (e) {
+      console.warn('Funding failed:', e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button className={styles.ghostBtnSm} type="button" disabled={!configured || busy} onClick={fund}>
+      {busy ? 'Opening…' : label}
+    </button>
+  );
+}
+
+/** Top-up buttons for the apps balance, paid from the wallet's USDC; Add funds when the wallet hasn't enough. */
 export function TopUp({ onDone, rates, label = 'Top up' }) {
-  const [paid, setPaid] = useState(0);
-  const { topUp, busy, error, ready } = useTopUp(() => { setPaid((n) => n + 1); onDone?.(); });
-  const usdc = useWalletUsdc(rates?.network, paid);
+  const [tick, setTick] = useState(0);
+  const { topUp, busy, error, ready } = useTopUp(() => { setTick((n) => n + 1); onDone?.(); });
+  const usdc = useWalletUsdc(rates?.network, tick);
   const amounts = rates?.topUps ?? [5, 20, 50];
+  const short = (usd) => usdc != null && usdc < usd; // unknown balance: let them try, the facilitator says no
+  const need = amounts.find(short); // the smallest top-up the wallet can't pay for
   return (
     <div className={styles.topUp}>
       <div className={styles.btnRow}>
         {usdc != null && <span className={styles.controlNote}>Wallet: {usdc.toFixed(2)} USDC ·</span>}
         <span className={styles.controlNote}>{label}</span>
         {amounts.map((usd) => (
-          <button key={usd} className={styles.ghostBtnSm} type="button" disabled={!ready || busy != null} onClick={() => topUp(usd)}>
+          <button key={usd} className={styles.ghostBtnSm} type="button" disabled={!ready || busy != null || short(usd)} onClick={() => topUp(usd)}>
             {busy === usd ? 'Paying…' : `$${usd}`}
           </button>
         ))}
+        {need != null && <AddFunds amount={need - usdc} onFunded={() => setTick((n) => n + 1)} />}
       </div>
+      {short(amounts[0]) && <p className={styles.controlNote}>Your wallet needs USDC to top up.</p>}
       {error && <p className={styles.formError} role="alert">{error}</p>}
     </div>
   );
