@@ -1,6 +1,7 @@
 // Run: node worker/apps.test.mjs
 // /api/apps (worker/apps.js) over a pool that behaves like westmarch's: only the owner sees and changes their apps;
 // the plan caps publishing; prices become x402 paid to the owner; raw x402 and u- names are refused.
+import { BASE } from '@fangorn-network/westmarch/worker/mcp';
 import assert from 'node:assert';
 import { apps, route, routesOf, viewLimits } from './apps.js';
 import { setTiers, TIERS } from '../src/tiers.js';
@@ -10,6 +11,8 @@ import { fakePool } from './testing.mjs';
 const A = '0x7699006DAD0cC3d9b898F5362E8f11e8d8C89930', ME = '0xabc0000000000000000000000000000000000001', YOU = '0x2222222222222222222222222222222222222222';
 const a_ = A.toLowerCase(); // follow rules are stored with the publisher lowercased
 const PAID_TO = '0x5911111111111111111111111111111111111111'; // what payToFor answers here
+/** x402 routes → { route: price }: a public app's routes are objects carrying discovery metadata (worker/discovery.js). */
+const priceTable = (routes) => Object.fromEntries(Object.entries(routes).map(([k, v]) => [k, typeof v === 'object' ? v.price : v]));
 const fp = fakePool({ apps: { 'taken-sepolia': { owner: YOU, config: { network: 'baseSepolia', follow: [`${A}/x`] } } } });
 const payToAsked = [];
 const ctx = {
@@ -85,8 +88,20 @@ for (const follow of [`${YOU}/me`, 'me', `${A}/me`]) {
 }
 
 // publishing within the plan, and prices: x402 to the owner on Base
-const sold = await a.create(ME, { name: 'sold', network: 'baseSepolia', follow: `${A}/kelp`, publishPerDay: 50, prices: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
-assert.deepEqual(fp.apps['sold-sepolia'].config.x402, { payTo: PAID_TO, network: 'eip155:8453', facilitator: 'https://facilitator.payai.network', routes: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
+const sold = await a.create(ME, { name: 'sold', network: 'baseSepolia', follow: `${A}/kelp`, publishPerDay: 50, instructions: 'Kelp surveys. Search e.g. "kelp near Monterey".', prices: { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' } });
+{
+  const { routes, ...rest } = fp.apps['sold-sepolia'].config.x402;
+  assert.deepEqual(rest, { payTo: PAID_TO, network: 'eip155:8453', facilitator: 'https://facilitator.payai.network' });
+  assert.deepEqual(priceTable(routes), { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' });
+  // discovery metadata: the app's own title and description, the x402 bazaar extension, no facilitator named
+  const m = routes['POST /mcp/*'], g = routes['GET /search'];
+  assert.equal(m.serviceName, 'sold');
+  assert.equal(m.description, 'Kelp surveys. Search e.g. "kelp near Monterey".');
+  assert.deepEqual(m.extensions.bazaar.info.input, { type: 'mcp', toolName: 'search', description: BASE.search.description, transport: 'streamable-http', inputSchema: m.extensions.bazaar.info.input.inputSchema, example: { query: 'kelp near Monterey' } });
+  assert.deepEqual(m.extensions.bazaar.info.input.inputSchema, BASE.search.inputSchema);
+  assert.deepEqual(Object.keys(g.extensions.bazaar.schema.properties.input.properties.queryParams.properties).sort(), ['k', 'keywords', 'mode', 'q', 'type']);
+  assert.deepEqual(g.extensions.bazaar.info.input, { type: 'http', method: 'GET', queryParams: { q: 'kelp near Monterey' } });
+}
 assert.deepEqual(payToAsked, [YOU, ME]); // YOU: the private app sold above
 assert.equal(sold.config.publishPerDay, 50);
 await assert.rejects(a.create(ME, { name: 'third', network: 'baseSepolia', follow: `${A}/kelp` }), /2 views already/);
@@ -104,13 +119,15 @@ let u = await a.update(ME, 'sold-sepolia', { paused: true });
 assert.equal(u.config.paused, true);
 u = await a.update(ME, 'sold-sepolia', { title: 'Sold out' });
 assert.equal(fp.apps['sold-sepolia'].config.name, 'Sold out');
-assert.deepEqual(fp.apps['sold-sepolia'].config.x402.routes, { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' });
+assert.deepEqual(priceTable(fp.apps['sold-sepolia'].config.x402.routes), { 'GET /search': '$0.001', 'POST /mcp/*': '$0.01' });
+assert.equal(fp.apps['sold-sepolia'].config.x402.routes['GET /search'].serviceName, 'Sold out', 'a new title reaches the discovery metadata');
 u = await a.update(ME, 'sold-sepolia', { prices: null });
 assert.equal(fp.apps['sold-sepolia'].config.x402, undefined);
 // the account page's Access: one price on search, MCP tool calls and the full download, and {} back to public
 const paid = { 'GET /search': '$0.02', 'POST /mcp/*': '$0.02', 'GET /view.json': '$0.02' };
 await a.update(ME, 'sold-sepolia', { prices: paid });
-assert.deepEqual(fp.apps['sold-sepolia'].config.x402.routes, paid);
+assert.deepEqual(priceTable(fp.apps['sold-sepolia'].config.x402.routes), paid);
+assert.equal(fp.apps['sold-sepolia'].config.x402.routes['GET /view.json'].extensions.bazaar.info.input.method, 'GET');
 await a.update(ME, 'sold-sepolia', { prices: {} });
 assert.equal(fp.apps['sold-sepolia'].config.x402, undefined);
 
