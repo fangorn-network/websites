@@ -140,7 +140,7 @@ const FAUCET = 'https://faucet.circle.com';
 const TESTNET = DEFAULT_NET === 'baseSepolia';
 // Funds bought by card or sent from an exchange can take a few minutes to land: read the balance until it goes up.
 const FUND_POLL_MS = 10_000;
-const FUND_TIMEOUT_MS = 5 * 60_000;
+const FUND_POLL_TRIES = 30;
 
 /**
  * Puts USDC in the signed-in wallet. Mainnet: Privy's funding flow (card, exchange or another wallet), for `amount` USD
@@ -162,12 +162,10 @@ export function AddFunds({ amount, onFunded, label = 'Add funds' }) {
   const read = () => usdcIn(`eip155:${CHAIN.id}`, address).catch(() => null); // null: try again next time
   /** Whether the wallet's USDC went past `before` in time. */
   async function arrived(before) {
-    const deadline = Date.now() + FUND_TIMEOUT_MS;
-    while (!gone.current) {
+    for (let i = 0; i < FUND_POLL_TRIES && !gone.current; i++) {
       const now = await read();
       if (now != null && before != null && now > before) return true;
       before ??= now; // the read before funding failed: compare with the first one that works
-      if (Date.now() >= deadline) return false;
       await new Promise((r) => setTimeout(r, FUND_POLL_MS));
     }
     return false;
