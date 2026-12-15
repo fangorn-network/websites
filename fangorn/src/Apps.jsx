@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import styles from './Home.module.css';
 import { useAuth } from './authContext';
 import { Modal } from './Modal';
 import { CopyButton } from './CopyButton';
 import { followRule } from './deploy';
 import { usdcIn } from './x402';
-import { DEFAULT_NET } from './fangorn';
+import { CHAIN, DEFAULT_NET } from './fangorn';
 import { MAX_PRICE, MIN_PRICE, REPO_NAME, appTitle, describeFollow, followOf, priceError, slug, useApi, useApps, useRates, useTopUp } from './appsApi';
 
 // Your apps in the pool (worker/apps.js, /api/apps): the personal one (made at sign-in, follows your "me" repo) and the
@@ -138,35 +138,64 @@ function CardNote({ app, onBound }) {
 // Circle's faucet: test USDC on Base Sepolia. Privy's card and exchange onramps only sell real USDC on mainnet.
 const FAUCET = 'https://faucet.circle.com';
 const TESTNET = DEFAULT_NET === 'baseSepolia';
-// Funds bought by card or sent from an exchange can take a few minutes to land: re-read the balance for a while after.
-const FUND_REREADS = [0, 10_000, 30_000, 60_000, 120_000];
+// Funds bought by card or sent from an exchange can take a few minutes to land: read the balance until it goes up.
+const FUND_POLL_MS = 10_000;
+const FUND_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * Puts USDC in the signed-in wallet. Mainnet: Privy's funding flow (card, exchange or another wallet), for `amount` USD
- * if given. Base Sepolia: a link to Circle's faucet. `onFunded()` runs a few times after a completed funding, as
- * the funds arrive.
+ * if given. Base Sepolia: a link to Circle's faucet. `onFunded()` runs once after a completed funding: when
+ * the wallet's USDC goes up, or when we stop waiting for it.
  */
 export function AddFunds({ amount, onFunded, label = 'Add funds' }) {
-  const { fundWallet, configured } = useAuth();
-  const [busy, setBusy] = useState(false);
+  const { fundWallet, configured, user } = useAuth();
+  const address = user?.wallet?.address;
+  const [status, setStatus] = useState(null); // null | 'open' | 'waiting' | 'late'
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; };
+  }, []);
   if (TESTNET) {
     return <a className={styles.ghostBtnSm} href={FAUCET} target="_blank" rel="noreferrer">Get test USDC ↗</a>;
   }
+  const read = () => usdcIn(`eip155:${CHAIN.id}`, address).catch(() => null); // null: try again next time
+  /** Whether the wallet's USDC went past `before` in time. */
+  async function arrived(before) {
+    const deadline = Date.now() + FUND_TIMEOUT_MS;
+    while (!gone.current) {
+      const now = await read();
+      if (now != null && before != null && now > before) return true;
+      before ??= now; // the read before funding failed: compare with the first one that works
+      if (Date.now() >= deadline) return false;
+      await new Promise((r) => setTimeout(r, FUND_POLL_MS));
+    }
+    return false;
+  }
   async function fund() {
-    setBusy(true);
+    setStatus('open');
     try {
+      const before = read(); // not awaited, so Privy opens at once
       const result = await fundWallet(amount ? { amount: String(Math.ceil(amount)) } : undefined);
-      if (result?.status === 'completed') for (const ms of FUND_REREADS) setTimeout(() => onFunded?.(), ms);
+      if (result?.status !== 'completed') return setStatus(null);
+      setStatus('waiting');
+      const ok = await arrived(await before);
+      if (gone.current) return;
+      setStatus(ok ? null : 'late');
+      onFunded?.();
     } catch (e) {
       console.warn('Funding failed:', e);
-    } finally {
-      setBusy(false);
+      setStatus(null);
     }
   }
+  const busy = status === 'open' || status === 'waiting';
   return (
-    <button className={styles.ghostBtnSm} type="button" disabled={!configured || busy} onClick={fund}>
-      {busy ? 'Opening…' : label}
-    </button>
+    <>
+      <button className={styles.ghostBtnSm} type="button" disabled={!configured || busy} onClick={fund}>
+        {status === 'open' ? 'Opening…' : status === 'waiting' ? 'Waiting for funds…' : label}
+      </button>
+      {status === 'late' && <span className={styles.controlNote} role="status">Your funds haven’t arrived yet. Reload the page in a few minutes to check.</span>}
+    </>
   );
 }
 
