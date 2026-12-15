@@ -20,7 +20,8 @@
 //     (worker/cards.js), which it relays itself. That repo needn't exist yet.
 //   - prices: { "GET /search": "$0.001", "POST /mcp/*": "$0.01", … } (westmarch's x402 routes). Buyers pay USDC on
 //     X402_NETWORK to ctx.payToFor(owner): the owner's wallet. Fangorn takes no cut.
-//     A raw `x402` is refused: payTo is ours to set.
+//     A raw `x402` is refused: payTo is ours to set. A public app's routes also carry its title, description and
+//     x402 discovery metadata (worker/discovery.js), for whichever facilitator settles them.
 //   - Names starting `u-` are personal apps (worker/gateway.js), made by /api/publish, not here. They're free.
 //   - The tiers (src/tiers.js): free.views apps besides the personal one are free. Past them, where payments are on
 //     (ctx.metered), up to payg.views in all: those run on their owner's balance, billed by use (worker/billing.js: an
@@ -39,6 +40,7 @@ import { network as here } from './network.js';
 import { limits } from './meter.js';
 import { tiers } from '../src/tiers.js';
 import { freeOf } from './billing.js';
+import { describeRoutes } from './discovery.js';
 
 /** How many named apps one owner may have (`most`), and how many of those are free (src/tiers.js). */
 export const viewLimits = (metered) => ({ free: tiers().free.views, most: metered ? Math.max(tiers().free.views, tiers().payg.views) : tiers().free.views });
@@ -131,7 +133,10 @@ export function apps(ctx) {
     const routes = routesOf(input.prices);
     if (routes) {
       const { payTo } = await ctx.payToFor(owner);
-      config.x402 = { payTo, network: ctx.x402.network, ...(ctx.x402.facilitator && { facilitator: ctx.x402.facilitator }), routes };
+      // Each route carries the app's title, description and x402 discovery metadata (worker/discovery.js): any
+      // facilitator that keeps a catalog lists the app from its first paid call. Private apps stay out of catalogs.
+      const described = config.private ? routes : describeRoutes(routes, { title: config.name, description: config.instructions });
+      config.x402 = { payTo, network: ctx.x402.network, ...(ctx.x402.facilitator && { facilitator: ctx.x402.facilitator }), routes: described };
     }
     config.follow = toPoolFollow(config.follow);
     return { config, name: name ?? deployedName(short, config.network) };
