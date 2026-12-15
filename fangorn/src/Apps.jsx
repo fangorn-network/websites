@@ -197,11 +197,17 @@ export function AddFunds({ amount, onFunded, label = 'Add funds' }) {
   );
 }
 
-/** Top-up buttons for the apps balance, paid from the wallet's USDC; Add funds when the wallet hasn't enough. */
-export function TopUp({ onDone, rates, label = 'Top up' }) {
+/**
+ * Top-up buttons for the apps balance, paid from the wallet's USDC; Add funds when the wallet hasn't enough.
+ * `wallet` ({ usdc, refresh }): a wallet reading the caller already shows, so the two can't disagree; without it, the
+ * wallet's USDC is read here.
+ */
+export function TopUp({ onDone, rates, wallet, label = 'Top up' }) {
   const [tick, setTick] = useState(0);
-  const { topUp, busy, error, ready } = useTopUp(() => { setTick((n) => n + 1); onDone?.(); });
-  const usdc = useWalletUsdc(rates?.network, tick);
+  const own = useWalletUsdc(wallet ? null : rates?.network, tick);
+  const usdc = wallet ? wallet.usdc : own;
+  const reread = () => { setTick((n) => n + 1); wallet?.refresh(); };
+  const { topUp, busy, error, ready } = useTopUp(() => { reread(); onDone?.(); });
   const amounts = rates?.topUps ?? [5, 20, 50];
   const short = (usd) => usdc != null && usdc < usd; // unknown balance: let them try, the facilitator says no
   const need = amounts.find(short); // the smallest top-up the wallet can't pay for
@@ -215,7 +221,8 @@ export function TopUp({ onDone, rates, label = 'Top up' }) {
             {busy === usd ? 'Paying…' : `$${usd}`}
           </button>
         ))}
-        {need != null && <AddFunds amount={need - usdc} onFunded={() => setTick((n) => n + 1)} />}
+        {/* the whole top-up, not just the shortfall: a card onramp won't sell $1 */}
+        {need != null && <AddFunds amount={need} onFunded={reread} />}
       </div>
       {short(amounts[0]) && <p className={styles.controlNote}>Your wallet needs USDC to top up.</p>}
       {error && <p className={styles.formError} role="alert">{error}</p>}
