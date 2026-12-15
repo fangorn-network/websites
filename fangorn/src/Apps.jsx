@@ -135,16 +135,16 @@ function CardNote({ app, onBound }) {
   );
 }
 
-// Circle's faucet: test USDC on Base Sepolia. Privy's card and exchange onramps only sell real USDC on mainnet.
+// Circle's faucet: test USDC on Base Sepolia. Privy's card onramps only sell real USDC on mainnet.
 const FAUCET = 'https://faucet.circle.com';
 const TESTNET = DEFAULT_NET === 'baseSepolia';
-// Funds bought by card or sent from an exchange can take a few minutes to land: read the balance until it goes up.
+// Funds bought by card or bank can take a few minutes to land: read the balance until it goes up.
 const FUND_POLL_MS = 10_000;
 const FUND_POLL_TRIES = 30;
 
 /**
- * Puts USDC in the signed-in wallet. Mainnet: Privy's funding flow (card, exchange or another wallet), for `amount` USD
- * if given. Base Sepolia: a link to Circle's faucet. `onFunded()` runs once after a completed funding: when
+ * Puts USDC in the signed-in wallet. Mainnet: Privy's card and bank flow, starting from enough to
+ * cover `amount` USD if given. Base Sepolia: a link to Circle's faucet. `onFunded()` runs once after a completed funding: when
  * the wallet's USDC goes up, or when we stop waiting for it.
  */
 export function AddFunds({ amount, onFunded, label = 'Add funds' }) {
@@ -174,8 +174,9 @@ export function AddFunds({ amount, onFunded, label = 'Add funds' }) {
     setStatus('open');
     try {
       const before = read(); // not awaited, so Privy opens at once
-      const result = await fundWallet(amount ? { amount: String(Math.ceil(amount)) } : undefined);
-      if (result?.status !== 'completed') return setStatus(null);
+      // $1 over: the provider's fee can come out of what's bought, and a $5 top-up needs 5 whole USDC
+      const result = await fundWallet(amount ? { amount: String(Math.ceil(amount) + 1) } : undefined);
+      if (!result) return setStatus(null); // no wallet; closing the flow rejects
       setStatus('waiting');
       const ok = await arrived(await before);
       if (gone.current) return;

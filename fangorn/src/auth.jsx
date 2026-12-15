@@ -2,14 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   usePrivy,
   useLogin,
-  useFundWallet,
+  useDepositFunds,
   useWallets,
   useExportWallet,
   useSigners,
   getEmbeddedConnectedWallet,
 } from '@privy-io/react-auth';
 import { AuthContext } from './authContext';
-import { CHAIN } from './fangorn.js';
+import { CHAIN, USDC_ADDRESS } from './fangorn.js';
 
 // sessionStorage is per-tab and cleared when the tab closes, but survives a
 // reload — exactly the "re-auth on tab close, stay signed in on refresh"
@@ -33,7 +33,7 @@ export function PrivyAuthBridge({ children }) {
       if (!wasAlreadyAuthenticated && !['#/account', '#/data/', '#/connect'].some((p) => location.hash.startsWith(p))) location.hash = '#/account';
     },
   });
-  const { fundWallet } = useFundWallet();
+  const { depositFunds } = useDepositFunds();
   const { wallets } = useWallets();
   const { exportWallet } = useExportWallet();
   const { addSigners, removeSigners } = useSigners();
@@ -72,20 +72,24 @@ export function PrivyAuthBridge({ children }) {
     [wallets, user?.wallet?.address],
   );
 
-  // Open Privy's funding flow (card, exchange or another wallet) for the signed-in user's wallet: USDC on the site's
-  // chain by default, since that's what top-ups and paid calls spend. `options` overrides chain/amount/asset.
-  // Each method has to be switched on in the Privy dashboard (Wallets → Funding), for Base and USDC.
-  // → Privy's FundingResult ({ status: 'completed' | 'cancelled', … }), or undefined with no wallet.
+  // Open Privy's card and bank flow to buy USDC on the site's chain for the signed-in user's wallet. Stripe first:
+  // MoonPay won't sell under $20. Where Stripe has no quote (outside the US and EU, New York), Privy picks another
+  // provider. Card onramps have to be on in the Privy dashboard (Funding).
+  // `amount`: USD the buyer starts from, and can change. → { status: 'submitted' | 'confirmed' }, or undefined with no
+  // wallet; rejects when the user closes it.
   const fund = useCallback(
-    (options) => {
+    ({ amount = '10' } = {}) => {
       const address = user?.wallet?.address;
       if (!address) {
         console.warn('No wallet to fund yet.');
         return Promise.resolve();
       }
-      return fundWallet({ address, options: { chain: CHAIN, asset: 'USDC', amount: '20', ...options } });
+      return depositFunds({
+        destination: { wallet: address, chain: `eip155:${CHAIN.id}`, asset: USDC_ADDRESS },
+        fiat: { source: { defaultAsset: 'usd' }, environment: 'production', defaultAmount: amount, preferredProvider: 'stripe' },
+      });
     },
-    [fundWallet, user?.wallet?.address],
+    [depositFunds, user?.wallet?.address],
   );
 
   // Only an embedded wallet has a key Privy can hand back — a user who signed in
