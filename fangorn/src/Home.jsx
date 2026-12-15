@@ -66,7 +66,7 @@ const PAID_FOR = { topup: 'Top-up', publish: 'Publishes' };
  * The apps balance, where payments are on (BILLING=metered): what's left, this month's spend by app, apps paused for
  * want of balance, top-ups (with Add funds by card when the wallet is short), and the last few payments.
  */
-function Balance({ me, onChanged, onFunded }) {
+function Balance({ me, wallet, onChanged }) {
   const rates = useRates();
   const spend = Object.entries(me.spend ?? {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const payments = (me.payments ?? []).slice(0, 5);
@@ -82,7 +82,7 @@ function Balance({ me, onChanged, onFunded }) {
       {spend.length > 0 && (
         <span className={styles.controlNote}>This month: {spend.map(([name, v]) => `${name} ${usd(v)}`).join(' · ')}</span>
       )}
-      <TopUp rates={rates} onDone={() => { onChanged(); onFunded(); }} />
+      <TopUp rates={rates} wallet={wallet} onDone={onChanged} />
       {payments.length > 0 && (
         <div className={styles.colText}>
           {payments.map((p) => (
@@ -100,10 +100,12 @@ function Balance({ me, onChanged, onFunded }) {
 function Settings({ open, onClose, wallet, me, onChanged }) {
   const { exportKey } = useAuth();
   const { balances, refresh } = useBalances();
+  // One reading of the wallet's USDC for both the Wallet field and the top-ups, so funding from either updates both.
+  const usdc = balances?.usdc != null ? Number(formatUnits(balances.usdc, 6)) : null;
   const t = me?.tier;
   return (
     <Modal open={open} onClose={onClose} title="Settings" side>
-      {t?.metered && <Balance me={me} onChanged={onChanged} onFunded={refresh} />}
+      {t?.metered && <Balance me={me} wallet={{ usdc, refresh }} onChanged={onChanged} />}
       {me?.limits?.publishesPerMonth != null && (
         <Field label="Free tier">
           <Meter label="publishes this month" used={Math.min(me.usage.commits ?? 0, me.limits.publishesPerMonth)} limit={me.limits.publishesPerMonth} />
@@ -120,7 +122,7 @@ function Settings({ open, onClose, wallet, me, onChanged }) {
           <CopyButton text={wallet} className={styles.ghostBtnSm} />
         </div>
         <div className={styles.inlineValue}>
-          {balances?.usdc != null && <span className={styles.controlNote}>{Number(formatUnits(balances.usdc, 6)).toFixed(2)} USDC</span>}
+          {usdc != null && <span className={styles.controlNote}>{usdc.toFixed(2)} USDC</span>}
           <AddFunds onFunded={refresh} />
         </div>
         <a className={styles.resLink} href={explorer(wallet, DEFAULT_NET)} target="_blank" rel="noreferrer">View on Basescan ↗</a>
