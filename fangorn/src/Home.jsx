@@ -112,7 +112,7 @@ function Settings({ open, onClose, wallet, me, onChanged }) {
           <Meter label="storage" used={Math.min(me.usage.stored ?? 0, me.limits.storageBytes)} limit={me.limits.storageBytes} format={formatBytes} />
           {t && <Meter label="views" used={Math.min(t.views, t.free)} limit={t.free} />}
           <span className={styles.controlNote}>
-            Publishes start again next month. {t?.metered ? 'Past the free tier you pay as you go.' : 'Pay as you go isn’t on the test network.'} <a className={styles.resLink} href="#pricing">Pricing</a>
+            Publishes start again next month. {t?.metered ? 'Past the free tier you pay as you go.' : 'Pay as you go isn’t on the test network.'} <a className={styles.resLink} href="#/pricing">Pricing</a>
           </span>
         </Field>
       )}
