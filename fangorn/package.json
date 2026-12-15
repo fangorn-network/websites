@@ -19,7 +19,7 @@
     "@fontsource-variable/figtree": "^5.3.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@privy-io/node": "^0.39.0",
-    "@privy-io/react-auth": "^3.33.1",
+    "@privy-io/react-auth": "^3.53.1",
     "@semaphore-protocol/core": "^4.14.5",
     "@stripe/stripe-js": "10.4.0",
     "@x402/core": "^2.32.0",
