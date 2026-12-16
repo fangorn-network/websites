@@ -230,7 +230,10 @@ export function grants(kv) {
     /** The grant a bearer token names, or null. */
     async of(token) {
       if (!token) return null;
-      const hash = await sha256(token), raw = await kv.get(`grant:${hash}`), g = raw && JSON.parse(raw);
+      return this.ofHash(await sha256(token));
+    },
+    async ofHash(hash) {
+      const raw = await kv.get(`grant:${hash}`), g = raw && JSON.parse(raw);
       if (g?.exp && g.exp < Date.now()) return null;
       // A named token is good only while its owner's list has it: revoking it there is enough, and one that fell out of
       // the list fails closed.

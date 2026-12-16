@@ -18,6 +18,25 @@ pnpm build
 node src/fangorn.test.mjs   # network is Base, app token id ↔ app id, meter clamping
 ```
 
+## Publish a dataset through the hosted MCP
+
+Call the hosted `publish` tool with `{"repo":"my-repo","file_bulk":{"format":"json-array"}}`.
+Use the returned `uploadUrl` within 15 minutes. From the machine holding the file, send its contents directly:
+
+```sh
+curl --fail-with-body --upload-file records.json "$uploadUrl"
+```
+
+The URL authorizes one import into the selected repo. Keep it private. The file can be a JSON array of
+`{id,type,payload}` records or an object containing a `records` array, up to 8 MiB. Optional `app` and
+`pin` arguments belong on the MCP call. File contents never need to enter the agent's prompt.
+
+Each group of up to 500 records goes through ordinary metered publishing after the previous group succeeds.
+The response reports the confirmed count and transaction hashes. A quota refusal stops the import and reports
+the completed portion. Bulk imports currently use the included allowance. For a lost response, GET the same
+URL to check progress. Receipts remain available for 24 hours after the upload deadline. Check the repo
+before resubmitting any batch whose outcome is uncertain.
+
 ## Letting apps publish for people (`#/connect`, `worker/`)
 
 An app (the slop store, any other) sends people to `#/connect?app=…&repos=…`. They sign in, allow it, and get a
