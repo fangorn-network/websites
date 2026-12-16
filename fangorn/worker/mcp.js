@@ -29,6 +29,8 @@ export const TOOLS = [
       record: RECORD,
       records: { type: 'array', items: RECORD, description: 'Many records in one commit, instead of record' },
       file: { type: 'object', description: 'With one record: { json } (stored as JSON) or { base64, mime }, up to 5 MB; becomes payload.src' },
+      file_bulk: { type: 'object', required: ['format'], additionalProperties: false, properties: { format: { const: 'json-array', type: 'string' } },
+        description: 'Import a local dataset (up to 8 MiB): use this with repo and optional app or pin. PUT the raw file to the returned uploadUrl. Accepts a JSON record array or {"records":[...]}. Each entry becomes a repo record. GET the same URL for confirmed progress after a lost response.' },
       pin: { type: 'array', items: { type: 'string' }, description: 'Payload keys holding references ({ publisher?, repo?, id }) to pin to their current versions' },
       app: { type: 'string', description: 'Which app publishes it, when several follow the repo' },
       payment: { type: 'string', description: 'A signed x402 payment (the PAYMENT-SIGNATURE value) for a publish past the free tier' },
@@ -118,6 +120,7 @@ export async function mcp(req, ctx) {
   const token = bearer(req), args = msg.params.arguments ?? {};
   if (!token) return reply(error(needsToken(ctx.site)));
   try {
+    if (msg.params.name === 'publish' && args.file_bulk !== undefined) return reply(text(await ctx.prepareBulk(token, args)));
     if (msg.params.name === 'whoami') {
       const m = await ctx.me(token);
       return reply(text({ address: m.address, privateRepos: m.repos, apps: m.apps.map((a) => ({ name: a.name, mcp: a.mcp, follow: a.config.follow, paused: a.config.paused })) }));

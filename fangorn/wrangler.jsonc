@@ -14,8 +14,8 @@
   // DEPLOYS: free slots and pending deploy requests (worker/deploy.js).
   "kv_namespaces": [{ "binding": "GRANTS" }, { "binding": "DEPLOYS" }],
   // METER: each account's usage and plan, exact (worker/meter.js). POOL: westmarch-pool, the apps' source of truth.
-  "durable_objects": { "bindings": [{ "name": "METER", "class_name": "Meter" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Meter"] }],
+  "durable_objects": { "bindings": [{ "name": "METER", "class_name": "Meter" }, { "name": "BULK_UPLOADS", "class_name": "BulkUpload" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Meter"] }, { "tag": "v2", "new_sqlite_classes": ["BulkUpload"] }],
   "services": [{ "binding": "POOL", "service": "westmarch-pool" }],
   "vars": {
     // Same app as VITE_PRIVY_APP_ID. Secrets: PRIVY_APP_SECRET, PRIVY_PRIVATE_KEY (wrangler secret put).
