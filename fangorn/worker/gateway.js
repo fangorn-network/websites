@@ -146,6 +146,18 @@ async function personalApp(ctx, address) {
   return { name, runtime: 'pool', created };
 }
 
+export function authorizePublisher(g, site = 'https://fangorn.network') {
+  if (!g) throw fail(401, `Authorization: Bearer <your Fangorn token>: make one at ${site}/#/account`);
+  if ((g.kind ?? 'app') !== 'global') throw fail(403, "that's an app's grant: publish at that app's own /publish, or use your Fangorn token here");
+}
+
+export function authorizeRepos(g, repos, site = 'https://fangorn.network') {
+  // Scopes (worker/grants.js): `me` is enough for their `me` repo; anything else needs `publish`.
+  const others = repos.filter((r) => r !== PERSONAL_REPO);
+  if (others.length && !allows(g, 'publish')) throw fail(403, `this token publishes only into "${PERSONAL_REPO}": connect an agent with a token that can do "Everything" at ${site}/#/account to publish into ${others.join(', ')}`);
+  if (!others.length && !allows(g, 'me') && !allows(g, 'publish')) throw fail(403, `this token can't publish into "${PERSONAL_REPO}"`);
+}
+
 /**
  * ctx: { grants (worker/grants.js store), meter (address → the account's Meter stub), pool (worker/pool.js), fetcher
  * (for dedicated apps), x402 (worker/x402.js priced(), or null), waitUntil?, site? (this site's origin) }.
@@ -158,13 +170,9 @@ export async function publish(ctx, token, body, req, { unmetered = false } = {})
   // A bearer must be a token for fangorn.network (SITE_AUD): one made for some other app doesn't publish here.
   const g = typeof token === 'object' && token ? token : await ctx.grants.ofFor(token, SITE_AUD);
   const site = ctx.site ?? 'https://fangorn.network';
-  if (!g) throw fail(401, `Authorization: Bearer <your Fangorn token>: make one at ${site}/#/account`);
-  if ((g.kind ?? 'app') !== 'global') throw fail(403, "that's an app's grant: publish at that app's own /publish, or use your Fangorn token here");
+  authorizePublisher(g, site);
   const shape = shapeOf(body);
-  // Scopes (worker/grants.js): `me` is enough for their `me` repo; anything else needs `publish`.
-  const others = shape.repos.filter((r) => r !== PERSONAL_REPO);
-  if (others.length && !allows(g, 'publish')) throw fail(403, `this token publishes only into "${PERSONAL_REPO}": connect an agent with a token that can do "Everything" at ${site}/#/account to publish into ${others.join(', ')}`);
-  if (!others.length && !allows(g, 'me') && !allows(g, 'publish')) throw fail(403, `this token can't publish into "${PERSONAL_REPO}"`);
+  authorizeRepos(g, shape.repos, site);
   const address = g.address, meter = ctx.meter(address);
   const route = (await routeFor(ctx, address, shape.repos, body.app)) ?? (await fallback(ctx, address, shape.repos));
 

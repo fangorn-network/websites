@@ -73,6 +73,7 @@ import { poolOf } from './pool.js';
 import { cardFor, cardPathOf, bindCard, unbindCard } from './cards.js';
 import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
 import { getAddress } from 'viem';
+import { prepareBulk, handleBulk, uploadStub } from './bulk.js';
 import { mcp } from './mcp.js';
 import { mine, personalCall } from './mine.js';
 import { runAppTool } from './agentApps.js';
@@ -104,6 +105,28 @@ export class Meter extends DurableObject {
   billApp(name, usage, o) { return this.m.billApp(name, usage, o); }
   stopped(name, on) { return this.m.stopped(name, on); }
   forget(name) { return this.m.forget(name); }
+}
+
+// One short-lived object per upload. Its storage holds authorization and progress, never file contents.
+export class BulkUpload extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      // A fresh instance has no in-flight publish. The last attempted batch may already have landed.
+      const progress = await ctx.storage.get('progress');
+      if (progress?.state === 'publishing') {
+        await ctx.storage.put('progress', { ...progress, state: 'unconfirmed', error: 'upload interrupted; verify the next batch before retrying' });
+      }
+    });
+  }
+  async prepare(ticket) {
+    await this.ctx.storage.setAlarm(ticket.expires + 24 * 60 * 60 * 1000);
+    await this.ctx.storage.put('ticket', ticket);
+  }
+  fetch(req) {
+    return handleBulk(req, this.ctx.storage, gatewayOf(this.env, this.ctx, '/api/publish', new URL(req.url).origin));
+  }
+  alarm() { return this.ctx.storage.deleteAll(); }
 }
 
 function privyOf(env) {
@@ -459,11 +482,14 @@ export default {
     try {
       if (path === '/api/repos' && req.method === 'GET') return registry(req, path, env);
       if (path === '/api/health' && req.method === 'GET') return json(await health(env));
+      const upload = path.match(/^\/api\/publish-uploads\/([0-9a-f-]{36})$/);
+      if (upload) return withCors(await uploadStub(env.BULK_UPLOADS, upload[1]).fetch(req));
       if (path === '/mcp') {
         return await mcp(req, {
           registry: (r) => registry(r, '/mcp', env),
           publish: async (token, body, r) => publish(gatewayOf(env, ctx, '/mcp', url.origin), token, body, r),
           site: url.origin,
+          prepareBulk: (token, args) => prepareBulk(env.BULK_UPLOADS, grants(env.GRANTS), url.origin, token, args),
           me: async (token) => me(env, await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env), url.origin),
           personal: async (token, tool, args) => personalTool(env, token, tool, args),
           createRepo: async (token, name) => {
