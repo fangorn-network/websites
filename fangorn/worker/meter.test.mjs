@@ -42,6 +42,35 @@ t = new Date('2027-06-01T00:00:00Z');
 s = await m.state();
 assert.deepEqual([s.used.commits, s.month], [0, '2027-06']);
 
+// past the free tier, `prepaid` takes what's due from the balance, only when it's all there
+{
+  const b = meter(store(), { now: () => t });
+  const at = async () => { const { balance, spend, used } = await b.state(); return [balance, spend.Publishes ?? 0, used.commits]; };
+  await b.topUp({ usd: 0.03, tx: '0xt', network: 'eip155:8453' });
+  assert.deepEqual(await b.reserve({ commits: FREE, bytes: 0, prepaid: true }), { ok: true }); // the free ones come first
+  assert.deepEqual(await at(), [0.03, 0, FREE]);
+  assert.deepEqual(await b.reserve({ commits: 1, bytes: 0 }), { ok: false, due: 0.01, over: 'publishes' }); // not prepaid: as before
+  assert.deepEqual(await b.reserve({ commits: 1, bytes: 0, prepaid: true }), { ok: true, charged: 0.01 });
+  assert.deepEqual(await at(), [0.02, 0.01, FREE]);
+  assert.deepEqual(await b.reserve({ commits: 3, bytes: 0, prepaid: true }), { ok: false, due: 0.03, over: 'publishes' }); // never in part
+  assert.deepEqual(await at(), [0.02, 0.01, FREE]);
+  await b.release({ commits: 1, bytes: 0, charged: 0.01 }); // it failed: the money comes back, the free count stays
+  assert.deepEqual(await at(), [0.03, 0, FREE]);
+  assert.equal((await b.reserve({ commits: 3, bytes: 0, prepaid: true })).charged, 0.03); // down to exactly $0, and no further
+  assert.equal((await b.reserve({ commits: 1, bytes: 0, prepaid: true })).ok, false);
+  assert.deepEqual(await at(), [0, 0.03, FREE]);
+  await b.paid({ commits: 3, bytes: 0, usd: 0.03, prepaid: true });
+  const { used, payments } = await b.state();
+  assert.deepEqual([used.paid, used.txs], [{ commits: 3, bytes: 0, usd: 0.03 }, 1]);
+  assert.deepEqual(payments.map((p) => p.kind), ['topup']); // the top-up was the payment
+}
+{ // full storage costs the same way
+  const b = meter(store(), { now: () => t });
+  await b.topUp({ usd: 1, tx: '0xt', network: 'eip155:8453' });
+  await b.reserve({ commits: 1, bytes: limits().storageBytes });
+  assert.equal((await b.reserve({ commits: 1, bytes: 2 * MB, prepaid: true })).charged, 0.02);
+}
+
 // the tiers set the limits and the prices: an environment's TIERS overrides the file's
 {
   setTiers('{"free":{"publishesPerMonth":2,"storageBytes":1000},"payg":{"publish":0.5}}');

@@ -63,7 +63,7 @@ const usd = (n) => `$${(n ?? 0).toFixed(2)}`;
 const PAID_FOR = { topup: 'Top-up', publish: 'Publishes' };
 
 /**
- * The apps balance, where payments are on (BILLING=metered): what's left, this month's spend by app, apps paused for
+ * The balance, where payments are on (BILLING=metered): what's left, this month's spend (publishes, and by app), apps paused for
  * want of balance, top-ups (with Add funds by card when the wallet is short), and the last few payments.
  */
 function Balance({ me, wallet, onChanged }) {
@@ -74,7 +74,7 @@ function Balance({ me, wallet, onChanged }) {
     <Field label="Balance">
       <div className={styles.inlineValue}>
         <span className={styles.fieldValueMono}>{usd(me.balance)}</span>
-        <span className={styles.controlNote}>for views past the free ones, billed by use</span>
+        <span className={styles.controlNote}>for publishes and views past the free ones</span>
       </div>
       {me.stopped?.length > 0 && (
         <p className={styles.formError} role="alert">Paused for want of balance: {me.stopped.join(', ')}. A top-up past {usd(rates?.minBalance ?? 1)} resumes them.</p>
