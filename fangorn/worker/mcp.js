@@ -9,7 +9,7 @@
 //            payment, as an x402 client encodes it)
 //   delete, delete_repo  records out of their repos, or a repo emptied: a publish that deletes (worker/gateway.js)
 //   whoami   their address and apps
-//   usage    this month's publishes and storage against their free tier, and recent payments
+//   usage    this month's publishes and storage against their free tier, their balance, and recent payments
 // Those need the person's Fangorn token as the bearer (add the server with `Authorization: Bearer fgn_g_…`); the
 // registry's tools need nothing. Everything that isn't ours passes through to the registry unchanged.
 
@@ -23,7 +23,7 @@ const RECORD = { type: 'object', required: ['id', 'type'], properties: {
 export const TOOLS = [
   {
     name: 'publish',
-    description: "Publish records into the person's own repo on Fangorn, permanently, signed by their wallet. Into `me` it's private: encrypted, and read only by them and their agents (my_search, my_get). Into another private repo of theirs (create_repo makes one) it's private the same way. Into any other repo it goes through the app that follows it, sealed if that app is private and public if not. A repo that nothing of theirs follows is refused: for a private one, create_repo first; for a public one, create_app (or update_app) to follow \"<their address>/<repo>\". It exists from its first publish. In `me`, record ids, types and sizes stay public even though the content is sealed: give each record an opaque id (a random one, e.g. a UUID) and put its name in the payload (`title`), never a file name or anything revealing. Show them what will be published first. Fangorn pays the gas and storage within their plan; it goes wherever the repo is hosted (an app that follows it, or their personal app). Past the plan, the result says what one publish costs (USDC on Base, x402): pay with `payment`. The answer has each record's cid and the transaction.",
+    description: "Publish records into the person's own repo on Fangorn, permanently, signed by their wallet. Into `me` it's private: encrypted, and read only by them and their agents (my_search, my_get). Into another private repo of theirs (create_repo makes one) it's private the same way. Into any other repo it goes through the app that follows it, sealed if that app is private and public if not. A repo that nothing of theirs follows is refused: for a private one, create_repo first; for a public one, create_app (or update_app) to follow \"<their address>/<repo>\". It exists from its first publish. In `me`, record ids, types and sizes stay public even though the content is sealed: give each record an opaque id (a random one, e.g. a UUID) and put its name in the payload (`title`), never a file name or anything revealing. Show them what will be published first. Fangorn pays the gas and storage within their plan; it goes wherever the repo is hosted (an app that follows it, or their personal app). Past the plan, it's paid from their balance; if that doesn't cover it, the result says what one publish costs (USDC on Base, x402): pay with `payment`. The answer has each record's cid and the transaction.",
     inputSchema: { type: 'object', required: ['repo'], properties: {
       repo: { type: 'string', description: "Which of their repos: `me`, another private repo (whoami lists them), or one an app of theirs follows (whoami lists their apps' follow rules)" },
       record: RECORD,
@@ -78,7 +78,7 @@ export const TOOLS = [
     inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string', description: '2 to 63 characters: lowercase letters, numbers, dots, dashes, underscores' } } },
   },
   { name: 'whoami', description: "The person's address on Fangorn, their private repos, and their apps (each with its MCP URL).", inputSchema: { type: 'object', properties: {} } },
-  { name: 'usage', description: "This month's publishes and storage against the person's free tier, and their recent payments.", inputSchema: { type: 'object', properties: {} } },
+  { name: 'usage', description: "This month's publishes and storage against the person's free tier, their prepaid balance (USD), and their recent payments.", inputSchema: { type: 'object', properties: {} } },
   ...APP_TOOLS,
 ];
 const OURS = new Set(TOOLS.map((t) => t.name));
@@ -138,7 +138,7 @@ export async function mcp(req, ctx) {
     if (msg.params.name === 'create_repo') return reply(text({ privateRepos: await ctx.createRepo(token, typeof args.name === 'string' ? args.name.trim().toLowerCase() : '') }));
     if (msg.params.name === 'usage') {
       const m = await ctx.me(token);
-      return reply(text({ month: m.month, usage: m.usage, limits: m.limits, payments: m.payments }));
+      return reply(text({ month: m.month, usage: m.usage, limits: m.limits, balance: m.balance, payments: m.payments }));
     }
     // publish, delete, delete_repo: through the gateway, as if POSTed to /api/publish, with the payment (if any) as its header.
     const { payment, ...sent } = args;

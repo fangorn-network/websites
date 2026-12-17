@@ -331,7 +331,7 @@ export const limitMessage = (over) => (over === 'storage' ? 'Your free storage i
  * the signed-in person: their wallet signs, Fangorn pays the gas, their personal app indexes it. Metered against their
  * plan. Each file is its own call (its bytes become payload.src); rows go RELAY_ROWS at a time. → { count }
  */
-// Past the free allowance each call answers 402 with its price: `pay(res, price)` → the payment's headers (src/x402.js
+// Past the free allowance, and what the balance covers, each call answers 402 with its price: `pay(res, price)` → the payment's headers (src/x402.js
 // pay402), or null to stop. The call is then sent again with them, so an upload carries on where it was.
 export async function relayPublish(getAccessToken, { repo, records }, onStep = () => {}, extraHeaders = {}, { pay } = {}) {
   const post = async (body, headers = {}) => fetch('/api/publish', {

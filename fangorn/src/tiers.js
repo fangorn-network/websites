@@ -5,8 +5,8 @@
 //   free   what everyone gets, at no charge: their private personal app (below), `views` more views, `publishesPerMonth`
 //          publishes relayed a month across every repo, `storageBytes` uploaded in all.
 //   payg   pay as you go, past the free tier, where payments are on (BILLING=metered): each publish past the month's
-//          allowance or the storage is paid for on its own (x402, USDC); views past the free ones run on a prepaid
-//          balance, billed for what they use at Cloudflare's list prices × viewMarkup (worker/billing.js).
+//          allowance or the storage is paid from the prepaid balance, or on its own (x402, USDC); views past the free
+//          ones run on that balance, billed for what they use at Cloudflare's list prices × viewMarkup (worker/billing.js).
 //
 // The personal app is everyone's, free, and limited: private, and it holds only `me` and up to `privateRepos` more
 // private repos of its owner's (worker/gateway.js). It counts against the same publishes and storage.
