@@ -3,16 +3,17 @@
 // both slip under the quota; a failed forward gives them back.
 //
 // Limits come from the tiers (src/tiers.js): free is `publishesPerMonth` publishes a month (UTC) and `storageBytes`
-// uploaded in all. Past either, a publish is paid for on its own (pay as you go): the tiers' payg prices.
+// uploaded in all. Past either, a publish costs the tiers' payg prices: from the balance, or paid for on its own (x402).
 //
 // storage: { get(k), put(k, v) } (a Durable Object's, or a Map in tests). Keys:
 //   usage:<YYYY-MM>  { commits, bytes, paid: { commits, bytes, usd }, txs }   the month's totals; commits: the free
 //                    publishes counted that month, the monthly limit
 //   stored           bytes uploaded free, in all: the storage limit (unset: this month's, from before it was kept)
 //   payments         the last 100: [{ at, kind, usd, tx, network, commits?, bytes?, months? }]
-//   balance          USD prepaid for apps besides the personal one (worker/billing.js); may dip below 0 by one bill
+//   balance          USD prepaid, for publishes past the free tier and apps past the free ones (worker/billing.js); an app's
+//                    bill may take it below 0, a publish never does
 //   app:<name>       billing's last look at that app: { since, totals, at }
-//   spend:<YYYY-MM>  { <app name>: USD } charged this month
+//   spend:<YYYY-MM>  { <app name> | Publishes: USD } taken from the balance this month
 //   stopped          [app names] paused for want of balance, to resume on a top-up
 
 import { billOf, MARKUP } from './billing.js';
@@ -24,6 +25,7 @@ export const limits = () => ({ publishesPerMonth: tiers().free.publishesPerMonth
 
 const monthOf = (now) => now.toISOString().slice(0, 7);
 const blank = () => ({ commits: 0, bytes: 0, paid: { commits: 0, bytes: 0, usd: 0 }, txs: 0 });
+const PUBLISHES = 'Publishes'; // their line in spend: app names are lowercase, so it can't be one
 const round6 = (n) => Math.round(n * 1e6) / 1e6;
 
 /** What a publish of `commits` commits and `bytes` bytes costs past the free tier, in USD, to $0.0001. */
@@ -45,6 +47,14 @@ export function meter(storage, { now = () => new Date() } = {}) {
     const all = (await storage.get('payments')) ?? [];
     await storage.put('payments', [{ at: now().toISOString(), ...entry }, ...all].slice(0, 100));
   };
+  /** Takes `amount` USD from the balance (negative: gives it back), as this month's spend on `name`. → the balance */
+  const take = async (name, amount) => {
+    const balance = round6(((await storage.get('balance')) ?? 0) - amount);
+    await storage.put('balance', balance);
+    const key = `spend:${monthOf(now())}`, spend = (await storage.get(key)) ?? {};
+    await storage.put(key, { ...spend, [name]: round6((spend[name] ?? 0) + amount) });
+    return balance;
+  };
   return {
     /** → { month, used: { commits, bytes, paid (the month's), stored (bytes in all) }, limits, payments } */
     async state() {
@@ -65,13 +75,7 @@ export function meter(storage, { now = () => new Date() } = {}) {
     async billApp(name, usage, { markup = MARKUP } = {}) {
       const { charge, next } = billOf(await storage.get(`app:${name}`), usage, now().getTime(), markup);
       await storage.put(`app:${name}`, next);
-      const balance = round6(((await storage.get('balance')) ?? 0) - charge);
-      if (charge > 0) {
-        await storage.put('balance', balance);
-        const key = `spend:${monthOf(now())}`, spend = (await storage.get(key)) ?? {};
-        await storage.put(key, { ...spend, [name]: round6((spend[name] ?? 0) + charge) });
-      }
-      return { charge, balance };
+      return { charge, balance: charge > 0 ? await take(name, charge) : await this.balance() };
     },
     /** Marks an app paused for want of balance (or not). */
     async stopped(name, on) {
@@ -84,23 +88,29 @@ export function meter(storage, { now = () => new Date() } = {}) {
     /**
      * Counts a call's commits and bytes against the free tier if they fit: → { ok: true } and they're counted, or
      * { ok: false, due, over } (USD, pay as you go; over: 'publishes' | 'storage') and nothing is counted.
+     * `prepaid`: past the free tier, take what's due from the balance if it's all there: → { ok: true, charged: USD }.
      */
-    async reserve({ commits, bytes }) {
+    async reserve({ commits, bytes, prepaid = false }) {
       const max = limits();
       const over = (await usage()).commits + commits > max.publishesPerMonth ? 'publishes' : (await stored()) + bytes > max.storageBytes ? 'storage' : null;
-      if (over) return { ok: false, due: priceOf({ commits, bytes }), over };
+      if (over) {
+        const due = priceOf({ commits, bytes });
+        if (!prepaid || await this.balance() < due) return { ok: false, due, over };
+        await take(PUBLISHES, due);
+        return { ok: true, charged: due };
+      }
       await count(commits, bytes);
       return { ok: true };
     },
-    /** Gives back a reservation whose forward failed. */
-    async release({ commits, bytes }) { await count(-commits, -bytes); },
+    /** Gives back a reservation whose forward failed: what it counted, or what it `charged`. */
+    async release({ commits, bytes, charged }) { await (charged ? take(PUBLISHES, -charged) : count(-commits, -bytes)); },
     /** A publish that landed: one more transaction, for reconciling gas. */
     async landed() { const u = await usage(); await storage.put(usageKey(), { ...u, txs: u.txs + 1 }); },
-    /** A pay-as-you-go publish that was paid for and landed. */
-    async paid({ commits, bytes, usd: amount, tx, network }) {
+    /** A pay-as-you-go publish that was paid for and landed. `prepaid`: from the balance, whose top-up is the payment. */
+    async paid({ commits, bytes, usd: amount, tx, network, prepaid = false }) {
       const u = await usage();
       await storage.put(usageKey(), { ...u, txs: u.txs + 1, paid: { commits: u.paid.commits + commits, bytes: u.paid.bytes + bytes, usd: round6(u.paid.usd + amount) } });
-      await log({ kind: 'publish', usd: amount, tx, network, commits, bytes });
+      if (!prepaid) await log({ kind: 'publish', usd: amount, tx, network, commits, bytes });
     },
   };
 }

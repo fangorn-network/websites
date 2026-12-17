@@ -26,9 +26,9 @@ Past the free tier, where paid tiers are on:
 
 | | |
 |---|---|
-| A publish | $0.01, plus $0.005 a MB uploaded, paid per publish over x402 (USDC) |
+| A publish | $0.01, plus $0.005 a MB uploaded: from your balance, or per publish over x402 (USDC) |
 | Views | Up to 20, the free ones included. Views past the free three run on a prepaid balance, billed for what they use at Cloudflare's list prices × 3 |
-| Balance | Top up with `POST /api/balance` (x402). Making or resuming a paid view takes at least $1. A view is paused at $0 and resumes when topped up |
+| Balance | Top up in your account's settings, or with `POST /api/balance` (x402). Publishes past the free tier are taken from it when the token has scope `apps` ("Everything") and it covers them, so a scheduled job needs no wallet. Making or resuming a paid view takes at least $1. A view is paused at $0 and resumes when topped up |
 
 For now the hosted service runs on the free tier only. A publish past the allowance waits for next month (`402`
 without a price), and Fangorn takes no payment for infrastructure. Sales of your views are separate and use real

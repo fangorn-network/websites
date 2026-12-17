@@ -116,7 +116,7 @@ Any MCP client: a remote (streamable HTTP) server at `https://fangorn.network/mc
 | Tool | Scope | Arguments | Does |
 |---|---|---|---|
 | `whoami` | any token | | Your address, private repos, and views (each with its MCP URL) |
-| `usage` | any token | | This month's publishes and storage against your tier, and recent payments |
+| `usage` | any token | | This month's publishes and storage against your tier, your balance, and recent payments |
 | `publish` | `me` for `me`; `publish` for any other repo | `repo`, `record` \| `records`, `file?`, `pin?`, `app?`, `payment?` | Into one of your repos ([Publish data](/publish#from-an-agent)) |
 | `delete` | as `publish` | `repo`, `ids` (up to 500), `app?`, `payment?` | Records out, by id. One commit; counts as a publish |
 | `delete_repo` | as `publish` | `repo`, `app?`, `payment?` | Every record out, in one commit. The name stays yours |
@@ -137,8 +137,8 @@ per-route prices, use [`PATCH /api/apps`](/reference/http#apps).
 
 ## Paying past the free tier
 
-When a publish is past your tier and paid tiers are on, the tool result carries the x402 payment requirements
-instead of publishing. The agent signs a payment with an x402 client and calls again with `payment` (the
+When a publish is past your tier and paid tiers are on, it's paid from your prepaid balance. If that doesn't cover it,
+the tool result carries the x402 payment requirements instead of publishing. The agent signs a payment with an x402 client and calls again with `payment` (the
 `PAYMENT-SIGNATURE` value).
 
 ## Errors

@@ -51,7 +51,7 @@ Also served at `POST /publish`.
 
 **Answer:** the relaying view's answer ([`PublishResult`](/reference/view-api#publishresult), or `{ publisher, repo,
 cids, txHash }` for `records`, or `{ publisher, txHash, commits }` for `commits`), plus `via: { app, runtime }` and
-`usage`. Past the free tier: `402`, with `price`, `account` and `over`, and x402's `PAYMENT-REQUIRED` header. Send the
+`usage`. Past the free tier it's paid from your balance (`usage.paid` is the price); if that doesn't cover it: `402`, with `price`, `account` and `over`, and x402's `PAYMENT-REQUIRED` header. Send the
 same request again with `PAYMENT-SIGNATURE`.
 
 Routing and errors: [Publish data](/publish#over-http).
@@ -136,7 +136,7 @@ refused: Fangorn sets `payTo` to your wallet.
 
 ### `POST /api/balance`
 
-`{ "usd": 10 }` with an x402 payment → `{ balance }`. Prepaid balance for views past the free ones. Only where paid
+`{ "usd": 10 }` with an x402 payment → `{ balance }`. Prepaid balance for publishes past the free tier and views past the free ones. Only where paid
 tiers are on.
 
 ## Registry
