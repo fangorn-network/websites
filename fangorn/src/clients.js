@@ -9,6 +9,8 @@ const LOCAL = import.meta.env?.VITE_LOCAL_MOCKS === '1';
 const here = typeof location === 'undefined' ? null : location;
 export const SITE = LOCAL ? 'http://localhost:8787' : !here || /^(localhost|127\.0\.0\.1)$/.test(here.hostname) ? DEPLOYED : here.origin;
 export const SITE_MCP = `${SITE}/mcp`;
+// The name the server is added under. The testnet site's differs, so an agent can have both.
+const NAME = new URL(SITE).hostname === 'sepolia.fangorn.network' ? 'fangorn-sepolia' : 'fangorn';
 
 const auth = (t) => ({ Authorization: `Bearer ${t}` });
 const pretty = (v) => JSON.stringify(v, null, 2);
@@ -19,23 +21,23 @@ const pretty = (v) => JSON.stringify(v, null, 2);
  */
 export const CLIENTS = [
   { key: 'claude-code', name: 'Claude Code', mark: 'claude', how: 'Run this in your terminal.',
-    block: (url, t) => `claude mcp add --transport http fangorn ${url}${t ? ` \\\n  --header "Authorization: Bearer ${t}"` : ''}` },
+    block: (url, t) => `claude mcp add --transport http ${NAME} ${url}${t ? ` \\\n  --header "Authorization: Bearer ${t}"` : ''}` },
   { key: 'claude', name: 'Claude', mark: 'claude', token: false, how: 'In Claude: Settings, Connectors, Add custom connector. Paste this address.',
     block: (url) => url },
   { key: 'codex', name: 'Codex', how: 'Run this in your terminal.',
-    block: (url, t) => (t ? `export FANGORN_TOKEN=${t}\ncodex mcp add fangorn --url ${url} --bearer-token-env-var FANGORN_TOKEN` : `codex mcp add fangorn --url ${url}`) },
+    block: (url, t) => (t ? `export FANGORN_TOKEN=${t}\ncodex mcp add ${NAME} --url ${url} --bearer-token-env-var FANGORN_TOKEN` : `codex mcp add ${NAME} --url ${url}`) },
   { key: 'cursor', name: 'Cursor', mark: 'cursor', how: 'Add this to ~/.cursor/mcp.json.',
-    block: (url, t) => pretty({ mcpServers: { fangorn: { url, ...(t && { headers: auth(t) }) } } }) },
+    block: (url, t) => pretty({ mcpServers: { [NAME]: { url, ...(t && { headers: auth(t) }) } } }) },
   { key: 'vscode', name: 'VS Code', mark: 'githubcopilot', how: 'Run this in your terminal, then use it from Copilot’s agent mode.',
-    block: (url, t) => `code --add-mcp '${JSON.stringify({ name: 'fangorn', type: 'http', url, ...(t && { headers: auth(t) }) })}'` },
+    block: (url, t) => `code --add-mcp '${JSON.stringify({ name: NAME, type: 'http', url, ...(t && { headers: auth(t) }) })}'` },
   { key: 'gemini', name: 'Gemini CLI', mark: 'googlegemini', how: 'Run this in your terminal.',
-    block: (url, t) => `gemini mcp add --transport http fangorn ${url}${t ? ` \\\n  --header "Authorization: Bearer ${t}"` : ''}` },
+    block: (url, t) => `gemini mcp add --transport http ${NAME} ${url}${t ? ` \\\n  --header "Authorization: Bearer ${t}"` : ''}` },
   { key: 'windsurf', name: 'Windsurf', mark: 'windsurf', how: 'Add this to ~/.codeium/windsurf/mcp_config.json.',
-    block: (url, t) => pretty({ mcpServers: { fangorn: { serverUrl: url, ...(t && { headers: auth(t) }) } } }) },
+    block: (url, t) => pretty({ mcpServers: { [NAME]: { serverUrl: url, ...(t && { headers: auth(t) }) } } }) },
   { key: 'cline', name: 'Cline', mark: 'cline', how: 'In Cline: MCP Servers, Configure. Add this to cline_mcp_settings.json.',
-    block: (url, t) => pretty({ mcpServers: { fangorn: { type: 'streamableHttp', url, ...(t && { headers: auth(t) }) } } }) },
+    block: (url, t) => pretty({ mcpServers: { [NAME]: { type: 'streamableHttp', url, ...(t && { headers: auth(t) }) } } }) },
   { key: 'opencode', name: 'opencode', mark: 'opencode', how: 'Add this to opencode.json.',
-    block: (url, t) => pretty({ mcp: { fangorn: { type: 'remote', url, ...(t && { headers: auth(t) }) } } }) },
+    block: (url, t) => pretty({ mcp: { [NAME]: { type: 'remote', url, ...(t && { headers: auth(t) }) } } }) },
   { key: 'other', name: 'Other', mark: 'modelcontextprotocol', how: 'Any MCP client: add this as a remote (streamable HTTP) server.',
     block: (url, t) => (t ? `Server   ${url}\nHeader   Authorization: Bearer ${t}` : url) },
 ];
