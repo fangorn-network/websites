@@ -42,33 +42,48 @@ t = new Date('2027-06-01T00:00:00Z');
 s = await m.state();
 assert.deepEqual([s.used.commits, s.month], [0, '2027-06']);
 
-// past the free tier, `prepaid` takes what's due from the balance, only when it's all there
+// past the free tier, `onAccount` charges the wallet: only with a limit, never past it, never past MAX_OWED uncollected
 {
-  const b = meter(store(), { now: () => t });
-  const at = async () => { const { balance, spend, used } = await b.state(); return [balance, spend.Publishes ?? 0, used.commits]; };
-  await b.topUp({ usd: 0.03, tx: '0xt', network: 'eip155:8453' });
-  assert.deepEqual(await b.reserve({ commits: FREE, bytes: 0, prepaid: true }), { ok: true }); // the free ones come first
-  assert.deepEqual(await at(), [0.03, 0, FREE]);
-  assert.deepEqual(await b.reserve({ commits: 1, bytes: 0 }), { ok: false, due: 0.01, over: 'publishes' }); // not prepaid: as before
-  assert.deepEqual(await b.reserve({ commits: 1, bytes: 0, prepaid: true }), { ok: true, charged: 0.01 });
-  assert.deepEqual(await at(), [0.02, 0.01, FREE]);
-  assert.deepEqual(await b.reserve({ commits: 3, bytes: 0, prepaid: true }), { ok: false, due: 0.03, over: 'publishes' }); // never in part
-  assert.deepEqual(await at(), [0.02, 0.01, FREE]);
-  await b.release({ commits: 1, bytes: 0, charged: 0.01 }); // it failed: the money comes back, the free count stays
-  assert.deepEqual(await at(), [0.03, 0, FREE]);
-  assert.equal((await b.reserve({ commits: 3, bytes: 0, prepaid: true })).charged, 0.03); // down to exactly $0, and no further
-  assert.equal((await b.reserve({ commits: 1, bytes: 0, prepaid: true })).ok, false);
-  assert.deepEqual(await at(), [0, 0.03, FREE]);
-  await b.paid({ commits: 3, bytes: 0, usd: 0.03, prepaid: true });
+  const s = store(), b = meter(s, { now: () => t });
+  const at = async () => { const { owed, spend, used, left } = await b.state(); return [owed, spend.Publishes ?? 0, used.commits, left]; };
+  const pub = (commits, onAccount = true) => b.reserve({ commits, bytes: 0, onAccount });
+  assert.deepEqual(await pub(FREE), { ok: true }); // the free ones come first
+  assert.deepEqual(await pub(1), { ok: false, due: 0.01, over: 'publishes' }); // no limit agreed
+  await b.setLimit(0.03);
+  assert.deepEqual(await pub(1, false), { ok: false, due: 0.01, over: 'publishes' }); // a token that can't pay
+  assert.deepEqual(await pub(1), { ok: true, charged: 0.01 });
+  assert.deepEqual(await at(), [0.01, 0.01, FREE, 0.02]);
+  assert.equal((await pub(3)).ok, false); // never in part
+  await b.release({ commits: 1, bytes: 0, charged: 0.01 }); // it failed: not owed, and the free count stays
+  assert.deepEqual(await at(), [0, 0, FREE, 0.03]);
+  assert.equal((await pub(3)).charged, 0.03); // the limit exactly, and no further
+  assert.equal((await pub(1)).ok, false);
+  await b.paid({ commits: 3, bytes: 0, usd: 0.03, onAccount: true });
   const { used, payments } = await b.state();
-  assert.deepEqual([used.paid, used.txs], [{ commits: 3, bytes: 0, usd: 0.03 }, 1]);
-  assert.deepEqual(payments.map((p) => p.kind), ['topup']); // the top-up was the payment
+  assert.deepEqual([used.paid, used.txs, payments], [{ commits: 3, bytes: 0, usd: 0.03 }, 1, []]); // logged when collected
+  // collecting pays what's owed; the month's use still counts against the limit, until next month
+  assert.equal(await b.hold({ usd: 0.03, nonce: '0x1', validBefore: 1 }), true);
+  assert.equal(await b.hold({ usd: 0.03, nonce: '0x2', validBefore: 1 }), false); // one at a time
+  await b.settled('0x2', {}); // not the held one: nothing
+  assert.equal((await b.account()).owed, 0.03);
+  await b.settled('0x1', { tx: '0xt', network: 'eip155:8453' });
+  await b.settled('0x1', { tx: '0xt', network: 'eip155:8453' }); // told twice: counted once
+  assert.deepEqual([await at(), (await b.state()).payments.map((p) => [p.kind, p.usd])], [[0, 0.03, FREE, 0], [['usage', 0.03]]]);
+  const was = t; t = new Date('2027-07-01T00:00:00Z');
+  assert.equal((await b.account()).left, 0.03);
+  t = was;
+  await b.setLimit(500);
+  assert.equal((await pub(100)).ok, true); // MAX_OWED ($1) uncollected, and no more
+  assert.equal((await pub(1)).ok, false);
+  for (const bad of [-1, 501, 0.001, '5', NaN]) await assert.rejects(b.setLimit(bad), (e) => e.status === 400);
 }
-{ // full storage costs the same way
-  const b = meter(store(), { now: () => t });
-  await b.topUp({ usd: 1, tx: '0xt', network: 'eip155:8453' });
+{ // credit from when there was a prepaid balance: used first, without a limit, then nothing without one
+  const s = store(), b = meter(s, { now: () => t });
+  await s.put('balance', 0.02);
   await b.reserve({ commits: 1, bytes: limits().storageBytes });
-  assert.equal((await b.reserve({ commits: 1, bytes: 2 * MB, prepaid: true })).charged, 0.02);
+  assert.equal((await b.reserve({ commits: 1, bytes: 2 * MB, onAccount: true })).charged, 0.02); // full storage costs the same way
+  assert.deepEqual([(await b.account()).credit, (await b.account()).owed, (await b.account()).spent], [0, 0, 0]);
+  assert.equal((await b.reserve({ commits: 1, bytes: MB, onAccount: true })).ok, false);
 }
 
 // the tiers set the limits and the prices: an environment's TIERS overrides the file's

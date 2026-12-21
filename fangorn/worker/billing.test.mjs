@@ -1,8 +1,8 @@
 // Run: node worker/billing.test.mjs
 // Apps besides the personal one, billed by use (worker/billing.js): the change in the pool's usage totals since the
-// last look, at Cloudflare's prices × the markup, from the owner's balance; at $0 the app is paused.
+// last look, at Cloudflare's prices × the markup, owed by the owner up to their monthly limit; then the app is paused.
 import assert from 'node:assert';
-import { billOf, costOf, ratesOf, billAll, freeOf, UNIT, DO_GB, MARKUP } from './billing.js';
+import { billOf, costOf, ratesOf, billAll, settle, freeOf, UNIT, DO_GB, MARKUP } from './billing.js';
 import { setTiers } from '../src/tiers.js';
 import { meter } from './meter.js';
 
@@ -36,26 +36,27 @@ assert.ok(r.idleMonth > 0.05 && r.idleMonth < 1, `idle ${r.idleMonth}`);
 assert.ok(r.per1kRecords > 0 && r.per1kSearches > 0);
 console.log('billing math ok');
 
-// the meter: top up, bill, spend by month, stopped apps
+// the meter: a limit, bills within it, spend by month, stopped apps
 const store = () => { const m = new Map(); return { get: async (k) => structuredClone(m.get(k)), put: async (k, v) => { m.set(k, structuredClone(v)); }, delete: async (k) => { m.delete(k); } }; };
 let now = new Date('2026-12-01T01:00:00Z');
 const m = meter(store(), { now: () => now });
-assert.deepEqual(await m.topUp({ usd: 5, tx: '0xt', network: 'eip155:84532' }), { balance: 5, stopped: [] });
+assert.equal((await m.billApp('early', usage({ runs: 600, runMs: 240_000 }))).charge, 0); // no limit agreed: nothing is charged
+await m.setLimit(5);
 const b1 = await m.billApp('kelp-sepolia', usage({ runs: 600, runMs: 240_000 }));
-assert.ok(b1.charge > 0 && b1.balance < 5);
+assert.ok(b1.charge > 0);
 const b2 = await m.billApp('kelp-sepolia', usage({ runs: 600, runMs: 240_000 })); // nothing new, no storage
 assert.equal(b2.charge, 0);
 const st = await m.state();
-close(st.balance, b1.balance, 1e-6);
+close(st.owed, b1.charge, 1e-6);
+close(st.left, 5 - b1.charge, 1e-6);
 close(st.spend['kelp-sepolia'], b1.charge, 1e-6);
-assert.equal(st.payments[0].kind, 'topup');
 await m.stopped('kelp-sepolia', true);
 assert.deepEqual((await m.state()).stopped, ['kelp-sepolia']);
 await m.forget('kelp-sepolia');
 assert.deepEqual((await m.state()).stopped, []);
 console.log('billing meter ok');
 
-// billAll: personal and dedicated apps aren't billed; an owner at $0 or less has their app paused
+// billAll: personal and dedicated apps aren't billed; an owner at their limit has their app paused, and charged no further
 {
   const OWNER = '0xabc0000000000000000000000000000000000001';
   const meters = new Map(), meterOf = (a) => { if (!meters.has(a)) meters.set(a, meter(store(), { now: () => now })); return meters.get(a); };
@@ -69,11 +70,12 @@ console.log('billing meter ok');
     ],
     action: async (name, action, owner) => { actions.push([name, action, owner]); },
   };
-  await meterOf(OWNER).topUp({ usd: 0.00001 });
+  await meterOf(OWNER).setLimit(0.01);
+  await meterOf(OWNER).billApp('before', usage({ runs: 1e6 }));
   setTiers({ free: { views: 0 } }); // no free views: every named app is billed
   const out = await billAll({ pool, meterOf });
   assert.deepEqual(out.map((o) => o.name), ['kelp-sepolia']);
-  assert.ok(out[0].balance <= 0 && out[0].paused);
+  assert.deepEqual([out[0].charge, out[0].paused, (await meterOf(OWNER).account()).owed], [0, true, 0.01]);
   assert.deepEqual(actions, [['kelp-sepolia', 'pause', OWNER]]);
   assert.deepEqual((await meterOf(OWNER).state()).stopped, ['kelp-sepolia']);
   // with free views (the tier's free.views), an owner's oldest apps aren't billed: only the ones past them
@@ -84,8 +86,18 @@ console.log('billing meter ok');
     { name: 'u-abc0000000-sepolia', owner: OWNER, runtime: 'pool', usage: usage({ runs: 1e6 }) },
   ];
   assert.deepEqual([...freeOf(two.slice(0, 2))], ['older-sepolia']);
-  await meterOf(OWNER).topUp({ usd: 5 });
+  await meterOf(OWNER).setLimit(5);
   assert.deepEqual((await billAll({ pool: { ...pool, list: async () => two }, meterOf })).map((o) => o.name), ['newer-sepolia']);
+  // raising the limit resumed it, by itself; a wallet that comes up short stops the paid one, and paying resumes it
+  assert.deepEqual(actions.at(-1), ['kelp-sepolia', 'resume', OWNER]);
+  let status = 'unfunded';
+  const collect = async (o) => { await meterOf(o).setUnfunded(status === 'unfunded'); return { status }; };
+  const short = { pool: { ...pool, list: async () => two }, meterOf, collect };
+  assert.equal((await billAll(short))[0].paused, true);
+  assert.deepEqual(actions.at(-1), ['newer-sepolia', 'pause', OWNER]);
+  status = 'ok';
+  assert.deepEqual(await settle(short, OWNER), { stopped: [], resumed: ['newer-sepolia'] });
+  assert.deepEqual((await meterOf(OWNER).account()).stopped, []);
   setTiers(null);
   console.log('billing pass ok');
 }

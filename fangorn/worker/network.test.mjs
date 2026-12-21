@@ -27,7 +27,7 @@ const t = updateFor({ address: ME, repos: ['kelp'] }, { publisher: ME, repo: 'ke
 assert.deepEqual([t.domain.chainId, t.domain.verifyingContract], [8453, '0x543D559Cf7583FE7003d4A19E26BF3A4DB75fbC8']);
 
 // A new app: on Base, publishing, following its card repo; its card names Base's registry.
-const a = apps({ pool: poolOf({ fetcher: fakePool().fetcher, token: 'admin' }), balance: async () => 0, payToFor: async () => ({ payTo: ME }), x402: { network: 'eip155:8453' } });
+const a = apps({ pool: poolOf({ fetcher: fakePool().fetcher, token: 'admin' }), payToFor: async () => ({ payTo: ME }), x402: { network: 'eip155:8453' } });
 const made = await a.create(ME, { name: 'kelp', network: 'base', follow: [`${me}/kelp`] });
 assert.deepEqual([made.name, made.config.network], ['kelp', 'base']);
 assert.ok(made.config.publishPerDay > 0 && made.config.follow.includes(`${me}/kelp`));

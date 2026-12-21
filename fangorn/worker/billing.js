@@ -1,13 +1,13 @@
 // Paying for apps by use. Free is the personal app (u-<address>, worker/gateway.js) and each owner's first
-// free.views other apps (src/tiers.js). Every app past those runs on its owner's balance, prepaid in USDC (POST
-// /api/balance, x402), and is charged for what it actually used.
+// free.views other apps (src/tiers.js). Every app past those is charged for what it actually used, and the
+// owner's wallet pays (worker/wallet.js), up to the monthly limit they set.
 //
 // What an app used comes from the pool: each app's status carries `usage`, running totals measured where Cloudflare
 // bills (westmarch src/pool/app.js): requests, alarm runs, wall-clock ms, texts embedded by Workers AI, SQLite rows
 // read and written, and the database's size. Every BILL_EVERY the site's cron (worker/index.js scheduled) asks the pool
 // for every app, and each owner's Meter charges the change since it last looked, at Cloudflare's list prices × MARKUP.
-// Storage is charged for the time since the last look, at its current size. At $0 or less the app is paused; it
-// resumes once the balance is topped up past the tier's minBalance.
+// Storage is charged for the time since the last look, at its current size. When the limit is reached or the
+// wallet is short, the owner's paid apps are paused; a later pass resumes them once there's room and what's owed is paid.
 //
 // Not counted yet: paid RPC (apps read the chain from a public RPC today, at no cost), and gas for relayed publishes
 // through an app (those are metered per publisher at /api/publish). Both go here when they cost something.
@@ -26,13 +26,10 @@ export const UNIT = {
 };
 export const DO_GB = 0.128;
 export const MARKUP = TIERS.payg.viewMarkup; // the default: the tiers in force (src/tiers.js) and BILLING_MARKUP override it
-export const TOP_UPS = [5, 20, 50];   // USD, what the page offers; /api/balance takes MIN_TOP_UP..MAX_TOP_UP
-export const MIN_TOP_UP = 1;
-export const MAX_TOP_UP = 500;
 
 /**
  * Which of one owner's named apps are free: the first `n` (the tier's free.views), oldest first by when each was made
- * (its usage's `since`), then by name. → a Set of names. worker/apps.js asks the same thing before it wants a balance.
+ * (its usage's `since`), then by name. → a Set of names. worker/apps.js asks the same thing before it wants a wallet with USDC.
  */
 export function freeOf(apps, n = tiers().free.views) {
   const made = (a) => String(a.usage?.since ?? '');
@@ -78,28 +75,50 @@ export function ratesOf(markup = MARKUP, { runMs = 400, records = 10_000 } = {})
 }
 
 /**
- * One billing pass. ctx: { pool (worker/pool.js), meterOf(address) → Meter stub, markup?, log? }.
- * Every pooled app with an owner is charged, except personal ones and each owner's free ones (freeOf); an app whose
- * owner is at $0 or less is paused. → [{ name, owner, charge, balance, paused? }]
+ * Collects what `owner` owes, then pauses or resumes to match: `paid`, their running paid apps, stop when the limit is
+ * reached or the wallet is short; the ones stopped that way resume when neither holds. An app they paused themselves
+ * stays paused. ctx: { pool, meterOf, collect?(address), log? }. → { stopped: [names], resumed: [names] }
+ */
+export async function settle(ctx, owner, paid = []) {
+  const m = ctx.meterOf(owner), stopped = [], resumed = [];
+  const got = await ctx.collect?.(owner);
+  if (got?.reason) ctx.log?.(`collecting from ${owner}: ${got.reason}`);
+  const a = await m.account();
+  if (a.left <= 0 || a.unfunded) {
+    for (const app of paid.filter((x) => !x.paused)) {
+      await ctx.pool.action(app.name, 'pause', app.owner);
+      await m.stopped(app.name, true);
+      stopped.push(app.name);
+    }
+  } else {
+    for (const name of a.stopped) {
+      try { await ctx.pool.action(name, 'resume', owner.toLowerCase()); resumed.push(name); }
+      catch (e) { if (e?.status !== 404) { ctx.log?.(`resuming ${name}: ${e?.message ?? e}`); continue; } } // 404: removed meanwhile
+      await m.stopped(name, false);
+    }
+  }
+  return { stopped, resumed };
+}
+
+/**
+ * One billing pass. ctx: settle's, and { markup? }. Every pooled app with an owner is charged, except personal ones and
+ * each owner's free ones (freeOf); then each owner settles up. → [{ name, owner, charge, paused? }]
  */
 export async function billAll(ctx) {
   const named = (await ctx.pool.list()).filter((a) => a.owner && a.runtime !== 'dedicated' && !a.name.startsWith('u-'));
   const byOwner = Map.groupBy(named, (a) => a.owner.toLowerCase());
-  const free = new Set([...byOwner.values()].flatMap((theirs) => [...freeOf(theirs)]));
   const out = [];
-  for (const a of named.filter((x) => x.usage && !free.has(x.name))) {
-    try {
-      const r = await ctx.meterOf(a.owner).billApp(a.name, a.usage, { markup: ctx.markup });
-      let paused;
-      if (r.balance <= 0 && !a.paused) {
-        await ctx.pool.action(a.name, 'pause', a.owner);
-        await ctx.meterOf(a.owner).stopped(a.name, true);
-        paused = true;
-      }
-      out.push({ name: a.name, owner: a.owner, charge: r.charge, balance: r.balance, ...(paused && { paused }) });
-    } catch (e) {
-      ctx.log?.(`billing ${a.name}: ${e?.message ?? e}`);
+  for (const [owner, theirs] of byOwner) {
+    const free = freeOf(theirs), paid = theirs.filter((a) => a.usage && !free.has(a.name));
+    if (!paid.length) continue;
+    for (const a of paid) {
+      try { out.push({ name: a.name, owner: a.owner, charge: (await ctx.meterOf(owner).billApp(a.name, a.usage, { markup: ctx.markup })).charge }); }
+      catch (e) { ctx.log?.(`billing ${a.name}: ${e?.message ?? e}`); }
     }
+    try {
+      const { stopped } = await settle(ctx, owner, paid);
+      for (const r of out) if (stopped.includes(r.name)) r.paused = true;
+    } catch (e) { ctx.log?.(`settling ${owner}: ${e?.message ?? e}`); }
   }
   return out;
 }
