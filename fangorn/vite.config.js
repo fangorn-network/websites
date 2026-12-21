@@ -49,6 +49,11 @@ export default defineConfig(({ mode }) => {
   // a version boundary and misbehave.
   resolve: {
     dedupe: ['viem', 'multiformats', '@ipld/dag-cbor', '@ipld/car'],
+    // Privy's card onramp imports @stripe/crypto, which imports @stripe/stripe-js, whose main entry adds its own
+    // Stripe.js to the page on import. Stripe's onramp script then reuses that copy instead of loading the release it
+    // was built for, and the card form fails ("paymentMethodTypes is no longer supported"). The /pure entry adds
+    // nothing until loadStripe() is called, so Stripe's script loads the release it needs.
+    alias: [{ find: /^@stripe\/stripe-js$/, replacement: '@stripe/stripe-js/pure' }],
   },
 
   // The shim is needed in BOTH places. `define` covers the build; the dev-server
