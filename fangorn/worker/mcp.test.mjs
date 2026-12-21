@@ -95,6 +95,20 @@ assert.equal(published.length, sentSoFar, 'a bad delete publishes nothing');
 r = await rpc('tools/call', { name: 'delete_repo', arguments: { repo: 'notes' } });
 assert.match(r.result.content[0].text, /Fangorn token/);
 
+// buy: listed, needs the token, goes to ctx.buy with the arguments as given; its refusal comes back as a tool error
+{
+  const bought = [];
+  ctx.buy = async (token, args) => { bought.push({ token, args }); if (args.max_usd < 1) throw Object.assign(new Error('it costs $1.5, more than max_usd ($0.5)'), { status: 402, body: { price_usd: 1.5 } }); return { download_url: 'https://fangorn.network/api/purchases/k' }; };
+  assert.ok(TOOLS.some((t) => t.name === 'buy'));
+  const a = { publisher: '0x' + 'ab'.repeat(20), repo: 'r', id: 'x', max_usd: 1.5 };
+  assert.match((await rpc('tools/call', { name: 'buy', arguments: a })).result.content[0].text, /Fangorn token/);
+  assert.equal(JSON.parse((await rpc('tools/call', { name: 'buy', arguments: a }, 'fgn_g_t')).result.content[0].text).download_url, 'https://fangorn.network/api/purchases/k');
+  const no = (await rpc('tools/call', { name: 'buy', arguments: { ...a, max_usd: 0.5 } }, 'fgn_g_t')).result;
+  assert.equal(no.isError, true);
+  assert.deepEqual(JSON.parse(no.content[0].text), { error: 'it costs $1.5, more than max_usd ($0.5)', price_usd: 1.5 });
+  assert.deepEqual(bought.map((b) => b.args.max_usd), [1.5, 0.5]);
+}
+
 console.log('mcp ok');
 
 // create_repo: a private repo beside `me`, made through the gateway with their token; the name is trimmed and lowercased

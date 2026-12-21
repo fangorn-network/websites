@@ -49,7 +49,7 @@ const query = (queryParams, properties = {}) => ({
 /** The bazaar extension for one priced route ("GET /search", "POST /mcp/*", …), or null for a route it can't describe. */
 export function bazaarOf(route, { example } = {}) {
   if (route === 'GET /search') return query(example ? { q: example } : null, SEARCH_PARAMS);
-  if (route === 'GET /view.json') return query(null);
+  if (route === 'GET /view.json' || route === 'GET /file/*') return query(null);
   if (route === 'POST /mcp' || route === 'POST /mcp/*') return mcp('search', example && { query: example });
   const tool = /^POST \/mcp\/([a-z0-9_-]+)$/.exec(route)?.[1];
   return tool ? mcp(tool, tool === 'search' && example ? { query: example } : undefined) : null;

@@ -55,4 +55,12 @@ Four values, all from the Privy dashboard. None of them is a wallet key.
 Optional: Policies → a policy allowing only `eth_signTypedData_v4` with domain `chainId` 84532 and
 `verifyingContract` = the Data Registry; its id goes in `.env` as `VITE_FANGORN_SIGNER_POLICY_ID`.
 
+Buying (the MCP `buy` tool, `worker/buy.js`) signs with the same key: an x402 `exact` payment, which is
+`eth_signTypedData_v4` of a USDC `TransferWithAuthorization` from the buyer's own wallet, for exactly the price the
+seller's app asks (the agent passes `max_usd`, what the person agreed to; anything more is refused before signing).
+If the signer has a policy, add a rule allowing `eth_signTypedData_v4` with `primaryType` `TransferWithAuthorization`
+and domain `verifyingContract` = USDC on the payment network (Base `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`,
+chain 8453; Base Sepolia `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, chain 84532). The buyer pays from the USDC in
+that wallet; Fangorn holds none of it, and the facilitator pays the gas.
+
 Then `npx vite build && npx wrangler deploy` (it creates the `GRANTS` KV namespace on the first deploy).
