@@ -53,7 +53,7 @@ const POOL_ALL = /^\/\^(0x[0-9a-f]{40})\\\/\(\?!me\$\)\.\+\$\/$/;
 export const toPoolFollow = (follow) => follow.map((f) => (/^0x[0-9a-f]{40}\/\*$/.test(f) ? `/^${f.slice(0, -2)}\\/(?!${PERSONAL_REPO}$).+$/` : f));
 export const fromPoolFollow = (follow) => follow?.map((f) => f.replace(POOL_ALL, '$1/*'));
 const PRICE = /^\$(\d{1,4})(\.\d{1,6})?$/;
-const PRICED = /^(GET \/(search|view\.json|api\.json)|POST \/mcp(\/([a-z0-9_-]+|\*))?)$/;
+const PRICED = /^(GET \/(search|view\.json|api\.json|file\/\*)|POST \/mcp(\/([a-z0-9_-]+|\*))?)$/;
 
 /** prices → x402 routes (payTo filled in later), or throws. */
 export function routesOf(prices) {
@@ -61,7 +61,7 @@ export function routesOf(prices) {
   if (typeof prices !== 'object' || Array.isArray(prices)) throw fail(400, 'prices: { "GET /search": "$0.001", "POST /mcp/*": "$0.01" }');
   const routes = {};
   for (const [k, v] of Object.entries(prices)) {
-    if (!PRICED.test(k)) throw fail(400, `prices: "${k}" isn't a route you can price: GET /search, GET /view.json, POST /mcp, POST /mcp/<tool>, POST /mcp/*`);
+    if (!PRICED.test(k)) throw fail(400, `prices: "${k}" isn't a route you can price: GET /search, GET /view.json, GET /file/*, POST /mcp, POST /mcp/<tool>, POST /mcp/*`);
     if (!PRICE.test(String(v)) || Number(String(v).slice(1)) <= 0) throw fail(400, `prices: "${k}" needs a price like "$0.01"`);
     routes[k] = String(v);
   }

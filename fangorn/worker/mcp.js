@@ -10,6 +10,7 @@
 //   delete, delete_repo  records out of their repos, or a repo emptied: a publish that deletes (worker/gateway.js)
 //   whoami   their address and apps
 //   usage    this month's publishes and storage against their free tier, their balance, and recent payments
+//   buy      a file someone sells (a song, a dataset): paid from their own wallet, handed back as a download link (worker/buy.js)
 // Those need the person's Fangorn token as the bearer (add the server with `Authorization: Bearer fgn_g_…`); the
 // registry's tools need nothing. Everything that isn't ours passes through to the registry unchanged.
 
@@ -79,6 +80,16 @@ export const TOOLS = [
   },
   { name: 'whoami', description: "The person's address on Fangorn, their private repos, and their apps (each with its MCP URL).", inputSchema: { type: 'object', properties: {} } },
   { name: 'usage', description: "This month's publishes and storage against the person's free tier, their prepaid balance (USD), and their recent payments.", inputSchema: { type: 'object', properties: {} } },
+  {
+    name: 'buy',
+    description: "Buy a file someone sells on Fangorn (a song, an ebook, a dataset) and get it: paid from the person's own Fangorn wallet (USDC on Base), straight to the seller. Find it first (find, then read the seller's listing: its buy.arguments are publisher, repo and id, and it says the price), tell the person what it is and what it costs, and call this only once they've said yes, with max_usd set to that price: it pays exactly what the seller asks and refuses if that's more than max_usd. → { title, mime, bytes, price_usd, download_url, expires, receipt }. download_url works for 24 hours without a token: download it for them (e.g. curl -L -o <file> <url>) or give them the link. If their wallet has too little USDC, the answer says so and nothing is charged: they add funds at fangorn.network.",
+    inputSchema: { type: 'object', required: ['publisher', 'repo', 'id', 'max_usd'], properties: {
+      publisher: { type: 'string', description: "The seller's 0x address" },
+      repo: { type: 'string', description: 'The repo the file is sold from (the listing names it)' },
+      id: { type: 'string', description: 'The record to buy' },
+      max_usd: { type: 'number', description: 'The most the person agreed to pay, in dollars' },
+    } },
+  },
   ...APP_TOOLS,
 ];
 const OURS = new Set(TOOLS.map((t) => t.name));
@@ -125,6 +136,7 @@ export async function mcp(req, ctx) {
       const m = await ctx.me(token);
       return reply(text({ address: m.address, privateRepos: m.repos, apps: m.apps.map((a) => ({ name: a.name, mcp: a.mcp, follow: a.config.follow, paused: a.config.paused })) }));
     }
+    if (msg.params.name === 'buy') return reply(text(await ctx.buy(token, args)));
     if (APP_TOOL_NAMES.has(msg.params.name)) return reply(text(await ctx.appTool(token, msg.params.name, args)));
     if (msg.params.name === 'my_search') {
       const query = typeof args.query === 'string' ? args.query.trim() : '';

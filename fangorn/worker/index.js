@@ -18,6 +18,7 @@
 //   GET    /api/me                       Fangorn token or Privy  → { address, usage, limits, apps }
 //   GET    /api/me/records | /api/me/search?q= | /api/me/file/<id>   Privy  → their `me` repo, opened (worker/mine.js)
 //   POST   /api/publish (also /publish)  Fangorn token  → into the caller's repos, wherever they're hosted (worker/gateway.js)
+//   GET    /api/purchases/<key>          none (the key is the capability)  → a file bought with the MCP `buy` tool, for 24 h (worker/buy.js)
 //   POST   /api/balance { usd }          Fangorn token or Privy  [PAYMENT-SIGNATURE]  → { balance }: a top-up, for publishes and apps past the free ones, over x402
 //   GET    /api/rates                    → what an app costs to run (worker/billing.js), for the page
 //
@@ -75,6 +76,7 @@ import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js
 import { getAddress } from 'viem';
 import { prepareBulk, handleBulk, uploadStub } from './bulk.js';
 import { mcp } from './mcp.js';
+import { buy, purchases } from './buy.js';
 import { mine, personalCall } from './mine.js';
 import { runAppTool } from './agentApps.js';
 import { fakePool } from './mockpool.js';
@@ -217,6 +219,32 @@ const poolFrom = (env) => {
   return poolOf({ fetcher: (u, i) => env.POOL.fetch(u, i), token: env.POOL_ADMIN_TOKEN });
 };
 const x402Of = (env) => ({ network: env.X402_NETWORK || NETWORK, facilitator: env.X402_FACILITATOR || FACILITATOR_MAINNET });
+
+/** JSON-safe typed data for Privy: bigints as decimal strings. */
+const plain = (v) => (typeof v === 'bigint' ? v.toString() : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v);
+
+/**
+ * A grant's wallet as an x402 signer ({ address, signTypedData }): the person's embedded wallet through Privy, with
+ * Fangorn's signer (its policy must allow USDC transferWithAuthorization: README "Privy"), or a sandbox key locally.
+ */
+function walletSigner(env, req) {
+  return async (g) => {
+    if (String(g.wallet).startsWith('sandbox:')) {
+      const account = sandboxOf(env, req)?.[g.wallet.slice(8)];
+      if (!account) throw fail(403, 'sandbox signing is off here');
+      return account;
+    }
+    if (String(g.wallet).startsWith('local:')) throw fail(403, 'local mode: this mock caller has no wallet to pay with (use npm run local:sandbox)');
+    const privy = privyOf(env);
+    return {
+      address: getAddress(g.address),
+      signTypedData: async ({ domain, types, primaryType, message }) => (await privy.client.wallets().ethereum().signTypedData(g.wallet, {
+        params: { typed_data: plain({ domain, types, primary_type: primaryType, message }) },
+        authorization_context: { authorization_private_keys: [privy.key] },
+      })).signature,
+    };
+  };
+}
 
 // Paywalls, one per isolate per route and settings (each asks its facilitator what it supports, once).
 const walls = new Map();
@@ -482,6 +510,8 @@ export default {
     try {
       if (path === '/api/repos' && req.method === 'GET') return registry(req, path, env);
       if (path === '/api/health' && req.method === 'GET') return json(await health(env));
+      const bought = req.method === 'GET' && path.match(/^\/api\/purchases\/([0-9a-f]{48})$/);
+      if (bought) return (await purchases(env.GRANTS).serve(bought[1])) ?? json({ error: 'no such purchase, or its link expired (they last 24 hours)' }, 404);
       const upload = path.match(/^\/api\/publish-uploads\/([0-9a-f-]{36})$/);
       if (upload) return withCors(await uploadStub(env.BULK_UPLOADS, upload[1]).fetch(req));
       if (path === '/mcp') {
@@ -495,6 +525,12 @@ export default {
           createRepo: async (token, name) => {
             const address = await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env);
             return addPrivateRepo({ pool: poolFrom(env) }, address, name);
+          },
+          buy: async (token, args) => {
+            const g = await grants(env.GRANTS).ofFor(token, SITE_AUD);
+            if (!g || g.kind !== 'global') throw fail(401, 'not a Fangorn token for fangorn.network: make one at fangorn.network/#/account');
+            if (!allows(g, 'apps')) throw fail(403, 'this token can\'t pay for things: connect an agent with a token that can do "Everything" at fangorn.network/#/account');
+            return buy({ pool: poolFrom(env), signer: walletSigner(env, req), keep: purchases(env.GRANTS).keep, site: url.origin, network: x402Of(env).network }, g, args);
           },
           appTool: async (token, tool, args) => {
             const as = new Request(req.url, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
