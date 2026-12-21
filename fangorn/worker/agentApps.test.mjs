@@ -13,7 +13,7 @@ const fp = fakePool({ apps: { 'yours-sepolia': { owner: YOU, config: { network: 
 const ctx = {
   pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }),
   payToFor: async (o) => ({ payTo: o }), x402: { network: 'eip155:84532', facilitator: 'https://facilitator.payai.network' },
-  chain: { headOf: async () => true }, balance: async () => 0, // the free tier alone: no payments
+  chain: { headOf: async () => true }, // the free tier alone: no payments
 };
 setTiers({ free: { views: 1 } });
 const a = apps(ctx);

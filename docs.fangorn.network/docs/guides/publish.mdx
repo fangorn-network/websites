@@ -113,7 +113,7 @@ type }`) at publish time. The reference then always names exactly what you saw.
 |---|---|
 | `400` | Malformed body, a type the view doesn't take, a file over 5 MB |
 | `401` | No token, or not a Fangorn token |
-| `402` | Past the free tier, and your balance doesn't cover it: the answer and its `PAYMENT-REQUIRED` header say what this publish costs ([Pricing and limits](/reference/limits)) |
+| `402` | Past the free tier, and your monthly limit has no room for it: the answer and its `PAYMENT-REQUIRED` header say what this publish costs ([Pricing and limits](/reference/limits)) |
 | `403` | The token's scopes don't cover this repo |
 | `404` | Nothing of yours follows the repo: create a view that does |
 | `422` | The view's checks refused the record; `error` says why |

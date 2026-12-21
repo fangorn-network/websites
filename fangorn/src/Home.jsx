@@ -7,19 +7,19 @@ import { useAuth } from './authContext';
 import { DEFAULT_NET, isNet, useBalances } from './fangorn';
 import { formatUnits } from 'viem';
 import { truncate, explorer, txExplorer, formatBytes } from './format';
-import { useApi, useRates } from './appsApi';
+import { limitFrom, useApi, useLimit, useRates } from './appsApi';
 import { MyData } from './MyData';
 import { Tokens, ConnectDialog } from './Agents';
 import { SITE_MCP } from './clients';
 import { Views } from './Views';
-import { AddFunds, TopUp } from './Apps';
+import { AddFunds, LimitInput, RatesNote } from './Apps';
 import { usePublisher } from './account';
 
 // #/account: an interface to the protocol, not the product. Most people make a token here and come back rarely, so the
 // MCP endpoint and New token sit on top. Below, three tabs: Data (what you've added, searchable), Views (what you own
 // over it: your private view, made at sign-in by POST /api/me/app, and any others), Tokens (one per agent).
 // Data is a file explorer over every repo you have, private and public (MyData.jsx); #/account/data/<net>/<repo> opens one.
-// Balance (where payments are on), wallet, usage against the free tier (src/tiers.js) and the CLI are in Settings.
+// Pay as you go (where payments are on), wallet, usage against the free tier (src/tiers.js) and the CLI are in Settings.
 
 function Field({ label, children }) {
   return (
@@ -60,29 +60,33 @@ const CLI = `npm i -g @fangorn-network/sdk
 fangorn init`;
 
 const usd = (n) => `$${(n ?? 0).toFixed(2)}`;
-const PAID_FOR = { topup: 'Top-up', publish: 'Publishes' };
+const PAID_FOR = { usage: 'Use past the free tier', topup: 'Top-up', publish: 'Publishes' };
 
 /**
- * The balance, where payments are on (BILLING=metered): what's left, this month's spend (publishes, and by app), apps paused for
- * want of balance, top-ups (with Add funds by card when the wallet is short), and the last few payments.
+ * Use past the free tier, where payments are on (BILLING=metered): paid from the wallet's USDC up to a monthly limit they
+ * set here. This month's use, views paused by the limit or a short wallet, and the last few payments.
  */
-function Balance({ me, wallet, onChanged }) {
+function PayAsYouGo({ me, onChanged }) {
   const rates = useRates();
+  const [limit, setLimit] = useState(me.limit != null ? String(me.limit) : '');
+  const { save, busy, error } = useLimit(onChanged);
   const spend = Object.entries(me.spend ?? {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const payments = (me.payments ?? []).slice(0, 5);
+  const typed = limitFrom(limit);
   return (
-    <Field label="Balance">
-      <div className={styles.inlineValue}>
-        <span className={styles.fieldValueMono}>{usd(me.balance)}</span>
-        <span className={styles.controlNote}>for publishes and views past the free ones</span>
-      </div>
+    <Field label="Pay as you go">
+      <span className={styles.controlNote}>Publishes and views past the free ones are paid from your wallet’s USDC. {me.limit == null && 'Nothing is taken until you set a limit.'}</span>
+      <LimitInput id="monthly-limit" value={limit} onChange={setLimit} disabled={busy} />
+      <button className={styles.ghostBtnSm} type="button" disabled={busy || typed == null || typed === me.limit} onClick={() => save(typed)}>{busy ? 'Saving…' : 'Save limit'}</button>
+      {error && <p className={styles.formError} role="alert">{error}</p>}
+      <RatesNote rates={rates} />
       {me.stopped?.length > 0 && (
-        <p className={styles.formError} role="alert">Paused for want of balance: {me.stopped.join(', ')}. A top-up past {usd(rates?.minBalance ?? 1)} resumes them.</p>
+        <p className={styles.formError} role="alert">Paused: {me.stopped.join(', ')}. {me.unfunded ? 'Add USDC to your wallet' : 'Raise your monthly limit'}, and they resume within a few minutes.</p>
       )}
       {spend.length > 0 && (
-        <span className={styles.controlNote}>This month: {spend.map(([name, v]) => `${name} ${usd(v)}`).join(' · ')}</span>
+        <span className={styles.controlNote}>This month: {spend.map(([name, v]) => `${name} ${usd(v)}`).join(' · ')}{me.owed > 0 && ` · ${usd(me.owed)} not collected yet`}</span>
       )}
-      <TopUp rates={rates} wallet={wallet} onDone={onChanged} />
+      {me.credit > 0 && <span className={styles.controlNote}>{usd(me.credit)} left from an earlier top-up is used first.</span>}
       {payments.length > 0 && (
         <div className={styles.colText}>
           {payments.map((p) => (
@@ -100,12 +104,11 @@ function Balance({ me, wallet, onChanged }) {
 function Settings({ open, onClose, wallet, me, onChanged }) {
   const { exportKey } = useAuth();
   const { balances, refresh } = useBalances();
-  // One reading of the wallet's USDC for both the Wallet field and the top-ups, so funding from either updates both.
   const usdc = balances?.usdc != null ? Number(formatUnits(balances.usdc, 6)) : null;
   const t = me?.tier;
   return (
     <Modal open={open} onClose={onClose} title="Settings" side>
-      {t?.metered && <Balance me={me} wallet={{ usdc, refresh }} onChanged={onChanged} />}
+      {t?.metered && <PayAsYouGo me={me} onChanged={onChanged} />}
       {me?.limits?.publishesPerMonth != null && (
         <Field label="Free tier">
           <Meter label="publishes this month" used={Math.min(me.usage.commits ?? 0, me.limits.publishesPerMonth)} limit={me.limits.publishesPerMonth} />

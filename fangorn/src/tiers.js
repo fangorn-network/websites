@@ -5,8 +5,9 @@
 //   free   what everyone gets, at no charge: their private personal app (below), `views` more views, `publishesPerMonth`
 //          publishes relayed a month across every repo, `storageBytes` uploaded in all.
 //   payg   pay as you go, past the free tier, where payments are on (BILLING=metered): each publish past the month's
-//          allowance or the storage is paid from the prepaid balance, or on its own (x402, USDC); views past the free
-//          ones run on that balance, billed for what they use at Cloudflare's list prices × viewMarkup (worker/billing.js).
+//          allowance or the storage, and views past the free ones (billed for what they use at Cloudflare's list prices ×
+//          viewMarkup, worker/billing.js), are paid from the USDC in the person's wallet, up to a monthly limit they set
+//          (worker/wallet.js). A publish can also be paid on its own (x402).
 //
 // The personal app is everyone's, free, and limited: private, and it holds only `me` and up to `privateRepos` more
 // private repos of its owner's (worker/gateway.js). It counts against the same publishes and storage.
@@ -27,7 +28,7 @@ export const TIERS = {
     min: 0.01,              // the least one paid publish costs
     views: 20,              // the most views one account runs, free ones included
     viewMarkup: 3,          // what a paid view's use is billed at, over Cloudflare's list prices (BILLING_MARKUP overrides)
-    minBalance: 1,          // USD: the balance it takes to make a paid view, or resume one
+    minBalance: 0.1,        // USD in the person's wallet it takes to make a paid view, or resume one: about an idle month
   },
 };
 
@@ -75,7 +76,7 @@ export function describe(t = current) {
     payg: [
       `$${t.payg.publish} a publish, plus $${t.payg.mb} a MB`,
       `Up to ${n(t.payg.views)} views, billed for what they use`,
-      'Paid in USDC',
+      'Paid from your wallet’s USDC, up to a monthly limit you set',
     ],
   };
 }

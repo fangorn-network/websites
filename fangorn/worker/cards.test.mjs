@@ -60,7 +60,7 @@ const fp = fakePool();
 let failing = false;
 const bound = [];
 const a = apps({
-  pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }), balance: async () => 10, freeApps: true, site: SITE,
+  pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }), freeApps: true, site: SITE,
   bindCard: async (st) => { bound.push(st.name); if (failing) throw new Error('relay down'); return bindCard(st, { site: SITE, publish: ok({ txHash: '0x1' }) }); },
 });
 const made = await a.create(ME, { name: 'kelp', network: 'baseSepolia', follow: `${A}/kelp` });
@@ -89,7 +89,7 @@ assert.deepEqual(bound, []);
   const fp2 = fakePool(), pool2 = poolOf({ fetcher: fp2.fetcher, token: 'admin' });
   const b = apps({
     pool: { ...pool2, remove: async (n, o) => { order.push(`remove ${n}`); return pool2.remove(n, o); } },
-    balance: async () => 10, freeApps: true, site: SITE,
+    freeApps: true, site: SITE,
     unbindCard: async (st) => { order.push(`unbind ${st.name}`); if (st.name === 'stuck-sepolia') throw new Error('relay down'); return { repo: 'x' }; },
   });
   await b.create(ME, { name: 'kelp', network: 'baseSepolia', follow: `${A}/kelp` });

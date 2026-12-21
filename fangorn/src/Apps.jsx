@@ -6,14 +6,14 @@ import { CopyButton } from './CopyButton';
 import { followRule } from './deploy';
 import { usdcIn } from './x402';
 import { CHAIN, DEFAULT_NET } from './fangorn';
-import { MAX_PRICE, MIN_PRICE, REPO_NAME, appTitle, describeFollow, followOf, priceError, slug, useApi, useApps, useRates, useTopUp } from './appsApi';
+import { MAX_PRICE, MIN_PRICE, REPO_NAME, appTitle, describeFollow, followOf, priceError, slug, useApi, useApps, useRates, limitFrom } from './appsApi';
 
 // Your apps in the pool (worker/apps.js, /api/apps): the personal one (made at sign-in, follows your "me" repo) and the
 // ones you make. An app follows rules (src/deploy.js followRule): your own repos are checkboxes, "everything you
 // publish" is one more, and rules for anyone's repos (every repo with a name, everything a publisher publishes, one
 // repo) are added by kind. From a repo's page, "Add to my app" offers that repo, its name from anyone, or its publisher.
-// The personal app is free. Every other app (up to 3) runs on a prepaid USDC balance and is billed by what it uses
-// (worker/billing.js): useTopUp adds to it, useRates says what an app costs. Any named app can be public or paid
+// The personal app is free. Past the free ones, an app is billed by what it uses, paid from the wallet's USDC up to a
+// monthly limit (worker/billing.js, worker/wallet.js): LimitInput sets it, useRates says what an app costs. Any named app can be public or paid
 // (AccessField): paid charges per search, tool call or download over x402, paid straight to the owner. Fangorn takes no cut.
 
 const DESCRIPTION_MAX = 500; // the pool takes up to 4,000 (src/deploy.js); a card's description reads best short
@@ -26,7 +26,7 @@ export function RatesNote({ rates }) {
   return (
     <p className={styles.controlNote}>
       Billed by use, at cost to us plus a margin: about {money(rates.idleMonth)} a month to keep an app running, {money(rates.per1kRecords)} per
-      1,000 records indexed, and {money(rates.per1kSearches)} per 1,000 searches (of {rates.searchIndex.toLocaleString()} records). It pauses at $0.
+      1,000 records indexed, and {money(rates.per1kSearches)} per 1,000 searches (of {rates.searchIndex.toLocaleString()} records). Paid from your wallet, up to your monthly limit.
     </p>
   );
 }
@@ -60,7 +60,7 @@ function Earnings({ price, setPrice, rates, disabled }) {
       </p>
       <p className={styles.controlNote}>
         A month at {calls.toLocaleString()} a day: <b>{usd(gross)} to you</b>
-        {serving != null && <>, and serving them costs about {usd(serving)} from your app balance</>}.
+        {serving != null && <>, and serving them costs about {usd(serving)} from your wallet</>}.
       </p>
     </div>
   );
@@ -100,20 +100,6 @@ export function AccessField({ price, onChange, rates, disabled, id = 'access' })
       </>}
     </div>
   );
-}
-
-/** The signed-in wallet's USDC on the network payments are taken on (rates.network), in USD, or null while unknown. */
-function useWalletUsdc(network, refresh) {
-  const { user } = useAuth();
-  const address = user?.wallet?.address;
-  const [usdc, setUsdc] = useState(null);
-  useEffect(() => {
-    if (!network || !address) return;
-    let stop = false;
-    usdcIn(network, address).then((n) => { if (!stop) setUsdc(n); }, () => {});
-    return () => { stop = true; };
-  }, [network, address, refresh]);
-  return usdc;
 }
 
 /** Whether a new app's agent card is in Fangorn's registry (worker/cards.js), with a retry when it didn't bind. */
@@ -174,7 +160,7 @@ export function AddFunds({ amount, onFunded, label = 'Add funds' }) {
     setStatus('open');
     try {
       const before = read(); // not awaited, so Privy opens at once
-      // $1 over: the provider's fee can come out of what's bought, and a $5 top-up needs 5 whole USDC
+      // $1 over: the provider's fee can come out of what's bought
       const result = await fundWallet(amount ? { amount: String(Math.ceil(amount) + 1) } : undefined);
       if (!result) return setStatus(null); // no wallet; closing the flow rejects
       setStatus('waiting');
@@ -198,35 +184,13 @@ export function AddFunds({ amount, onFunded, label = 'Add funds' }) {
   );
 }
 
-/**
- * Top-up buttons for the apps balance, paid from the wallet's USDC; Add funds when the wallet hasn't enough.
- * `wallet` ({ usdc, refresh }): a wallet reading the caller already shows, so the two can't disagree; without it, the
- * wallet's USDC is read here.
- */
-export function TopUp({ onDone, rates, wallet, label = 'Top up' }) {
-  const [tick, setTick] = useState(0);
-  const own = useWalletUsdc(wallet ? null : rates?.network, tick);
-  const usdc = wallet ? wallet.usdc : own;
-  const reread = () => { setTick((n) => n + 1); wallet?.refresh(); };
-  const { topUp, busy, error, ready } = useTopUp(() => { reread(); onDone?.(); });
-  const amounts = rates?.topUps ?? [5, 20, 50];
-  const short = (usd) => usdc != null && usdc < usd; // unknown balance: let them try, the facilitator says no
-  const need = amounts.find(short); // the smallest top-up the wallet can't pay for
+/** The most the wallet may pay Fangorn a month, as typed (limitFrom reads it). */
+export function LimitInput({ id, value, onChange, disabled }) {
   return (
-    <div className={styles.topUp}>
-      <div className={styles.btnRow}>
-        {usdc != null && <span className={styles.controlNote}>Wallet: {usdc.toFixed(2)} USDC ·</span>}
-        <span className={styles.controlNote}>{label}</span>
-        {amounts.map((usd) => (
-          <button key={usd} className={styles.ghostBtnSm} type="button" disabled={!ready || busy != null || short(usd)} onClick={() => topUp(usd)}>
-            {busy === usd ? 'Paying…' : `$${usd}`}
-          </button>
-        ))}
-        {/* the whole top-up, not just the shortfall: a card onramp won't sell $1 */}
-        {need != null && <AddFunds amount={need} onFunded={reread} />}
-      </div>
-      {short(amounts[0]) && <p className={styles.controlNote}>Your wallet needs USDC to top up.</p>}
-      {error && <p className={styles.formError} role="alert">{error}</p>}
+    <div className={styles.inlineValue}>
+      <label className={styles.controlNote} htmlFor={id}>At most $</label>
+      <input id={id} className={`${styles.input} ${styles.priceInput}`} inputMode="decimal" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+      <span className={styles.controlNote}>a month</span>
     </div>
   );
 }
@@ -314,7 +278,8 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
   const everything = followOf(wallet, '*');
   // What it shows: your everything by default (now and later, never your private data), else the repo it was opened with.
   const [picked, setPicked] = useState(() => new Set(extra ? [extra.entry] : [everything]));
-  const [state, setState] = useState({ busy: false, error: null, topUp: false });
+  const [state, setState] = useState({ busy: false, error: null });
+  const [limit, setLimit] = useState('1'); // asked for only when the wallet will pay for this view (needsLimit)
   const [made, setMade] = useState(null);
   const [fresh, setFresh] = useState(() => new Set()); // repos made here: rules for repos that don't exist yet
   const rates = useRates();
@@ -323,19 +288,19 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
   const mineShown = [{ entry: everything, label: 'Everything you publish', note: 'now and later' }, ...repos.map((r) => ({ entry: followOf(wallet, r.repo), label: r.repo }))];
   const ruled = follow.filter((e) => !mineShown.some((o) => o.entry === e));
   const charged = isPrivate ? null : price;
-  const ready = slug(name).length >= 2 && follow.length > 0 && !priceError(charged) && !state.busy;
+  const ready = slug(name).length >= 2 && follow.length > 0 && !priceError(charged) && !state.busy && !(state.needsLimit && !limitFrom(limit));
 
   async function go(e) {
     e?.preventDefault();
     if (!ready) return;
-    setState({ busy: true, error: null, topUp: false });
+    setState((s) => ({ busy: true, error: null, needsLimit: s.needsLimit }));
     try {
-      const app = await create({ name, follow, description, private: isPrivate, price: charged });
+      const app = await create({ name, follow, description, private: isPrivate, price: charged, ...(state.needsLimit && { monthlyLimit: limitFrom(limit) }) });
       setMade(app);
-      setState({ busy: false, error: null, topUp: false });
+      setState({ busy: false, error: null });
       onCreated?.(app);
     } catch (err) {
-      setState({ busy: false, error: err.message, topUp: err.topUp });
+      setState((s) => ({ busy: false, error: err.message, needsLimit: err.needsLimit || s.needsLimit, needsFunds: err.needsFunds }));
     }
   }
 
@@ -362,7 +327,11 @@ export function NewAppDialog({ open, onClose, wallet, repos = [], extra, create,
     <Modal open={open} onClose={onClose} title="New view" footer={(
       <>
         {state.error && <p className={styles.formError} role="alert">{state.error}</p>}
-        {state.topUp && <TopUp rates={rates} onDone={() => go()} label="Top up, then it’s made:" />}
+        {state.needsLimit && <>
+          <RatesNote rates={rates} />
+          <LimitInput id="new-view-limit" value={limit} onChange={setLimit} disabled={state.busy} />
+        </>}
+        {state.needsFunds && <AddFunds onFunded={() => setState((s) => ({ ...s, error: null, needsFunds: false }))} />}
         <button className={styles.primaryBtn} type="button" onClick={go} disabled={!ready}>{state.busy ? 'Creating…' : 'Create view'}</button>
       </>
     )}>

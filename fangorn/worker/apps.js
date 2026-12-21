@@ -24,7 +24,7 @@
 //     x402 discovery metadata (worker/discovery.js), for whichever facilitator settles them.
 //   - Names starting `u-` are personal apps (worker/gateway.js), made by /api/publish, not here. They're free.
 //   - The tiers (src/tiers.js): free.views apps besides the personal one are free. Past them, where payments are on
-//     (ctx.metered), up to payg.views in all: those run on their owner's balance, billed by use (worker/billing.js: an
+//     (ctx.metered), up to payg.views in all: those are paid from their owner's wallet, billed by use (worker/billing.js: an
 //     owner's oldest free.views apps are the free ones). Taking one away takes its last bill first (ctx.billNow).
 //   - A new app gets an agent card in Fangorn's registry (worker/cards.js, ctx.bindCard). The app is made either way: a
 //     card that didn't bind comes back as `cardError`, and POST …/card tries again. A private app gets none: its name and
@@ -37,7 +37,7 @@
 
 import { appOf, deployedName, followKind } from '../src/deploy.js';
 import { network as here } from './network.js';
-import { limits } from './meter.js';
+import { limits, limitOf } from './meter.js';
 import { tiers } from '../src/tiers.js';
 import { freeOf } from './billing.js';
 import { describeRoutes } from './discovery.js';
@@ -76,7 +76,7 @@ function shortOf(name, network) {
 }
 
 /**
- * ctx: { pool (worker/pool.js), balance (address → USD), billNow? ((owner, name) → a
+ * ctx: { pool (worker/pool.js), account (address → worker/meter.js account() and `usdc`, their wallet's USD or null), setLimit ((address, USD)), billNow? ((owner, name) → a
  * last bill before removing), payToFor (address → { payTo }), x402: { network, facilitator },
  * chain? ({ headOf }: follows must have commits), metered? (payments are on: apps past the free ones), site? (this site's origin), bindCard? ((app's
  * status) → { repo, url, txHash } | null: its agent card, signed by the caller) }
@@ -84,13 +84,22 @@ function shortOf(name, network) {
 export function apps(ctx) {
   const { pool } = ctx;
   const namedOf = async (owner) => (await pool.list(owner)).filter((a) => !a.name.startsWith('u-') && a.runtime !== 'dedicated');
-  /** Throws unless `owner` has the balance a paid app takes. */
-  const funded = async (owner, doing) => {
-    const balance = await ctx.balance(owner), min = tiers().payg.minBalance;
-    if (balance < min) {
-      throw Object.assign(fail(403, `${doing} past the free ${tiers().free.views === 1 ? 'one' : tiers().free.views} runs on your balance: top up at least $${min}. You have $${Math.max(0, balance).toFixed(2)}`),
-        { body: { topUp: true, balance, min } });
+  /**
+   * Throws unless `owner`'s wallet can pay for a paid app: they've set a monthly limit with room in it (`monthlyLimit`:
+   * set or change it now), and the wallet has what they owe and minBalance besides. Old credit does for both.
+   */
+  const funded = async (owner, doing, monthlyLimit) => {
+    const min = tiers().payg.minBalance, a = await ctx.account(owner), $ = (n) => `$${n.toFixed(2)}`;
+    const limit = monthlyLimit == null ? a.limit : limitOf(monthlyLimit), room = Math.max(0, (limit ?? 0) - a.spent);
+    const body = { usdc: a.usdc, owed: a.owed, limit, min };
+    const free = tiers().free.views, what = `${doing} past the free ${free === 1 ? 'one' : free} is paid from your wallet's USDC, for what it uses`;
+    if (a.credit < min) {
+      if (limit == null) throw Object.assign(fail(403, `${what}: set the most your wallet may pay a month (max_usd_month) and try again`), { body: { ...body, needsLimit: true } });
+      if (room < min) throw Object.assign(fail(403, `${what}, and your limit of ${$(limit)} a month has ${$(room)} left: raise it (max_usd_month)`), { body: { ...body, needsLimit: true } });
+      if (a.usdc == null) throw fail(503, "couldn't read your wallet's USDC just now: try again in a moment");
+      if (a.usdc < a.owed + min) throw Object.assign(fail(403, `${what}: it takes ${$(a.owed + min)} there and you have ${$(a.usdc)}. Add USDC to your wallet`), { body: { ...body, needsFunds: true } });
     }
+    if (monthlyLimit != null) await ctx.setLimit(owner, limit);
   };
   /** Whether `name` is one of `owner`'s paid apps: not among their first free.views (in the pool's order: worker/billing.js freeOf). */
   const paid = async (owner, name) => Boolean(ctx.metered) && !freeOf(await namedOf(owner)).has(name);
@@ -153,7 +162,7 @@ export function apps(ctx) {
     try { const card = await ctx.bindCard(s); return { ...view(s), ...(card && { card }) }; }
     catch (e) { return { ...view(s), cardError: e?.message ?? String(e) }; }
   };
-  const named = async (owner, isNew) => {
+  const named = async (owner, isNew, monthlyLimit) => {
     if (!isNew) return;
     const all = await namedOf(owner), { free, most } = viewLimits(ctx.metered);
     if (all.length >= most) {
@@ -161,7 +170,7 @@ export function apps(ctx) {
         ? `you have ${most} views already, the most for now: take one away first`
         : `the free tier has ${free === 1 ? 'one view' : `${free} views`} besides your private one: take ${all.length === 1 ? 'yours' : 'one'} away first`);
     }
-    if (all.length >= free) await funded(owner, 'A view');
+    if (all.length >= free) await funded(owner, 'A view', monthlyLimit);
   };
 
   return {
@@ -173,17 +182,18 @@ export function apps(ctx) {
     },
     async get(owner, name) { return view(await mine(owner, name)); },
 
-    async create(owner, input) {
+    /** `monthlyLimit` (here, in put, and when resuming): the most their wallet may pay a month, USD. Used only for a paid app. */
+    async create(owner, { monthlyLimit, ...input }) {
       const short = String(input.name ?? '').trim();
       if (short.startsWith('u-')) throw fail(400, 'names starting with u- are personal apps');
       const { config, name } = await configOf(owner, short, input);
       if (await pool.get(name)) throw fail(409, `there's already an app called "${name}": pick another name`);
-      await named(owner, true);
+      await named(owner, true, monthlyLimit);
       return carded(await pool.put(name, config, owner));
     },
 
     /** The CLI's create-or-update: the whole config, named as the pool names it. */
-    async put(owner, name, input) {
+    async put(owner, name, { monthlyLimit, ...input }) {
       if (name.startsWith('u-')) throw fail(400, 'names starting with u- are personal apps: /api/publish makes and runs yours');
       const network = input.network ?? (name.endsWith('-sepolia') ? 'baseSepolia' : 'base');
       const had = await pool.get(name, owner);
@@ -191,12 +201,12 @@ export function apps(ctx) {
       if (had && had.config.network !== network) throw fail(400, `${name} is on ${had.config.network}`);
       if (had && Boolean(input.private) !== Boolean(had.config.private)) throw fail(400, `${name} is ${had.config.private ? 'private' : 'public'}: that stays as it was made`);
       const { config } = await configOf(owner, shortOf(name, network), { ...input, network }, { name, network });
-      await named(owner, !had);
+      await named(owner, !had, monthlyLimit);
       const s = await pool.put(name, config, owner);
       return had ? view(s) : carded(s);
     },
 
-    async update(owner, name, input) {
+    async update(owner, name, { monthlyLimit, ...input }) {
       const had = await mine(owner, name), was = had.config;
       if ('private' in input && Boolean(input.private) !== Boolean(was.private)) throw fail(400, `${name} is ${was.private ? 'private' : 'public'}: that stays as it was made. Make a new one instead`);
       let s = had;
@@ -213,7 +223,7 @@ export function apps(ctx) {
         s = await pool.put(name, config, owner);
       }
       if ('paused' in input && Boolean(input.paused) !== s.paused) {
-        if (!input.paused && await paid(owner, name)) await funded(owner, 'Resuming a view');
+        if (!input.paused && await paid(owner, name)) await funded(owner, 'Resuming a view', monthlyLimit);
         s = await pool.action(name, input.paused ? 'pause' : 'resume', owner);
       }
       return view(s);
@@ -228,7 +238,7 @@ export function apps(ctx) {
       if (ctx.unbindCard) await ctx.unbindCard(s).catch((e) => console.error(e.message));
       return pool.remove(name, owner);
     },
-    async action(owner, name, action) {
+    async action(owner, name, action, { monthlyLimit } = {}) {
       let s = await mine(owner, name);
       if (action === 'card') {
         if (!ctx.bindCard) throw fail(503, 'agent cards are not set up here');
@@ -238,7 +248,7 @@ export function apps(ctx) {
         if (!card) throw fail(400, `${name} gets no agent card: only named apps on this site's network do`);
         return { card };
       }
-      if (action === 'resume' && await paid(owner, name)) await funded(owner, 'Resuming a view');
+      if (action === 'resume' && await paid(owner, name)) await funded(owner, 'Resuming a view', monthlyLimit);
       return view(await pool.action(name, action, owner));
     },
   };
@@ -251,7 +261,7 @@ export async function route(a, method, path, owner, body) {
   const [, name, action] = m;
   if (!name && method === 'GET') return { apps: await a.list(owner) };
   if (!name && method === 'POST') return a.create(owner, body);
-  if (name && action && method === 'POST') return a.action(owner, name, action);
+  if (name && action && method === 'POST') return a.action(owner, name, action, body);
   if (name && !action && method === 'GET') return a.get(owner, name);
   if (name && !action && method === 'PUT') return a.put(owner, name, body);
   if (name && !action && method === 'PATCH') return a.update(owner, name, body);
