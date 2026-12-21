@@ -8,7 +8,8 @@
 import { network } from './network.js';
 
 /** The routes a per-call price applies to, as the account page sets them (src/Apps.jsx PAID_ROUTES). */
-export const PAID_ROUTES = ['GET /search', 'POST /mcp/*', 'GET /view.json'];
+// GET /file/*: a record's file (westmarch src/indexer/reads.js), decrypted by a private app: what `buy` pays for (worker/buy.js).
+export const PAID_ROUTES = ['GET /search', 'POST /mcp/*', 'GET /view.json', 'GET /file/*'];
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);

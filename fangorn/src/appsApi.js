@@ -86,7 +86,7 @@ export function useRates() {
 
 // Selling an app's reads (worker/apps.js prices): a paid app charges the same price for every search, MCP tool call and
 // full download (view.json), over x402, in USDC paid straight to its owner's wallet. Connecting an agent (MCP initialize, tools/list) stays free.
-export const PAID_ROUTES = ['GET /search', 'POST /mcp/*', 'GET /view.json'];
+export const PAID_ROUTES = ['GET /search', 'POST /mcp/*', 'GET /view.json', 'GET /file/*'];
 /** A price per call (USD) → the prices /api/apps takes; none → {} (public). */
 export const pricesOf = (usd) => (usd ? Object.fromEntries(PAID_ROUTES.map((r) => [r, `$${Number(usd.toFixed(6))}`])) : {});
 /** An app's price per call (USD), or null when it's public. */
