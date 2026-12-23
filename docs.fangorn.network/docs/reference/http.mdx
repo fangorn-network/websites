@@ -43,7 +43,7 @@ Also served at `POST /publish`.
 |---|---|
 | `repo` | Which repo |
 | `record` \| `records` \| `commits` | One record; up to 500 in one commit; or up to 50 `{ repo, records, deletes?, replace?, pin? }` in one transaction |
-| `file` | With `record`: `{ json }` or `{ base64, mime }`, up to 5 MB |
+| `file` | With `record`: `{ json }` or `{ base64, mime }`, up to 25 MiB |
 | `pin` | Payload keys holding references to pin |
 | `deletes` | Record ids to take out |
 | `replace` | `true`: the commit's records become the whole state |
@@ -51,7 +51,7 @@ Also served at `POST /publish`.
 
 **Answer:** the relaying view's answer ([`PublishResult`](/reference/view-api#publishresult), or `{ publisher, repo,
 cids, txHash }` for `records`, or `{ publisher, txHash, commits }` for `commits`), plus `via: { app, runtime }` and
-`usage`. Past the free tier it's paid from your balance (`usage.paid` is the price); if that doesn't cover it: `402`, with `price`, `account` and `over`, and x402's `PAYMENT-REQUIRED` header. Send the
+`usage`. Past the free tier it's charged to your wallet, within your monthly limit (`usage.paid` is the price); without room in it: `402`, with `price`, `account` and `over`, and x402's `PAYMENT-REQUIRED` header. Send the
 same request again with `PAYMENT-SIGNATURE`.
 
 Routing and errors: [Publish data](/publish#over-http).
@@ -130,14 +130,14 @@ refused: Fangorn sets `payTo` to your wallet.
 | Status | |
 |---|---|
 | `400` | A field it won't take; the error says which |
-| `403` | Outside your tier (`publishPerDay`, mainnet publishing), or no balance for a paid view (`topUp: true`) |
+| `403` | Outside your tier (`publishPerDay`, mainnet publishing), or a paid view needs a monthly limit (`needsLimit: true`: send `monthlyLimit`, in dollars) or USDC in your wallet (`needsFunds: true`) |
 | `404` | You have no view by that name |
 | `409` | The name is taken, or you're at your limit of views |
 
-### `POST /api/balance`
+### `POST /api/limit`
 
-`{ "usd": 10 }` with an x402 payment → `{ balance }`. Prepaid balance for publishes past the free tier and views past the free ones. Only where paid
-tiers are on.
+`{ "usd": 5 }` → `{ limit, owed, resumed }`. The most your wallet may pay a month for publishes past the free tier and views past
+the free ones, 0 to 500. Nothing is taken until you set one. Only where paid tiers are on.
 
 ## Registry
 
@@ -156,7 +156,7 @@ tiers are on.
 | Path | → |
 |---|---|
 | `GET /api/tiers` | `{ tiers, lines, metered }`: the limits in force ([Pricing and limits](/reference/limits)) |
-| `GET /api/rates` | What a paid view costs to run, the top-up options, the payment network |
+| `GET /api/rates` | What a paid view costs to run, the least USDC it takes to make one, the payment network |
 
 ## Per-app grants
 

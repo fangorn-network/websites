@@ -1317,7 +1317,6 @@ details > summary.h2 { cursor: pointer; }
   background: var(--s2);
   border: 1px solid var(--line2);
 }
-.topUp { display: grid; gap: 4px; }
 
 /* ── The account's one card: three tabs (connect, publish, consume) with the app's status beside them ── */
 .useHead {

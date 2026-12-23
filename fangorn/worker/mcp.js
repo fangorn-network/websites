@@ -9,7 +9,7 @@
 //            payment, as an x402 client encodes it)
 //   delete, delete_repo  records out of their repos, or a repo emptied: a publish that deletes (worker/gateway.js)
 //   whoami   their address and apps
-//   usage    this month's publishes and storage against their free tier, their balance, and recent payments
+//   usage    this month's publishes and storage against their free tier, their wallet's USDC, what they owe, and recent payments
 //   buy      a file someone sells (a song, a dataset): paid from their own wallet, handed back as a download link (worker/buy.js)
 // Those need the person's Fangorn token as the bearer (add the server with `Authorization: Bearer fgn_g_…`); the
 // registry's tools need nothing. Everything that isn't ours passes through to the registry unchanged.
@@ -29,7 +29,7 @@ export const TOOLS = [
       repo: { type: 'string', description: "Which of their repos: `me`, another private repo (whoami lists them), or one an app of theirs follows (whoami lists their apps' follow rules)" },
       record: RECORD,
       records: { type: 'array', items: RECORD, description: 'Many records in one commit, instead of record' },
-      file: { type: 'object', description: 'With one record: { json } (stored as JSON) or { base64, mime }, up to 5 MB; becomes payload.src' },
+      file: { type: 'object', description: 'With one record: { json } (stored as JSON) or { base64, mime }, up to 25 MiB decoded; becomes payload.src' },
       file_bulk: { type: 'object', required: ['format'], additionalProperties: false, properties: { format: { const: 'json-array', type: 'string' } },
         description: 'Import a local dataset (up to 8 MiB): use this with repo and optional app or pin. PUT the raw file to the returned uploadUrl. Accepts a JSON record array or {"records":[...]}. Each entry becomes a repo record. GET the same URL for confirmed progress after a lost response.' },
       pin: { type: 'array', items: { type: 'string' }, description: 'Payload keys holding references ({ publisher?, repo?, id }) to pin to their current versions' },
@@ -79,7 +79,7 @@ export const TOOLS = [
     inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string', description: '2 to 63 characters: lowercase letters, numbers, dots, dashes, underscores' } } },
   },
   { name: 'whoami', description: "The person's address on Fangorn, their private repos, and their apps (each with its MCP URL).", inputSchema: { type: 'object', properties: {} } },
-  { name: 'usage', description: "This month's publishes and storage against the person's free tier, their prepaid balance (USD), and their recent payments.", inputSchema: { type: 'object', properties: {} } },
+  { name: 'usage', description: "This month's publishes and storage against the person's free tier, the USDC in their wallet, what they owe for use past it (collected from that wallet, up to their monthly limit), and their recent payments.", inputSchema: { type: 'object', properties: {} } },
   {
     name: 'buy',
     description: "Buy a file someone sells on Fangorn (a song, an ebook, a dataset) and get it: paid from the person's own Fangorn wallet (USDC on Base), straight to the seller. Find it first (find, then read the seller's listing: its buy.arguments are publisher, repo and id, and it says the price), tell the person what it is and what it costs, and call this only once they've said yes, with max_usd set to that price: it pays exactly what the seller asks and refuses if that's more than max_usd. → { title, mime, bytes, price_usd, download_url, expires, receipt }. download_url works for 24 hours without a token: download it for them (e.g. curl -L -o <file> <url>) or give them the link. If their wallet has too little USDC, the answer says so and nothing is charged: they add funds at fangorn.network.",
@@ -94,7 +94,7 @@ export const TOOLS = [
 ];
 const OURS = new Set(TOOLS.map((t) => t.name));
 const needsToken = (site = 'https://fangorn.network') => `This needs your Fangorn token: make one at ${site}/#/account, and add this server with the header Authorization: Bearer <token>.`;
-const INSTRUCTIONS = ' With the person\'s Fangorn token as this server\'s bearer: `my_search` and `my_get` read their private data (`me`, and private repos made with `create_repo`), `publish` adds to it (or to their other repos) and `delete` and `delete_repo` take records out, `whoami` and `usage` show their account, and `create_app`, `update_app` and `remove_app` run their apps.';
+const INSTRUCTIONS = ' With the person\'s Fangorn token as this server\'s bearer: `my_search` and `my_get` read their private data (`me`, and private repos made with `create_repo`), `publish` adds to it (or to their other repos) and `delete` and `delete_repo` take records out, `whoami` and `usage` show their account, `buy` purchases a file with explicit approval and a price cap, and `create_app`, `update_app` and `remove_app` run their apps.';
 
 const text = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] });
 const error = (v) => ({ ...text(v), isError: true });
@@ -150,7 +150,7 @@ export async function mcp(req, ctx) {
     if (msg.params.name === 'create_repo') return reply(text({ privateRepos: await ctx.createRepo(token, typeof args.name === 'string' ? args.name.trim().toLowerCase() : '') }));
     if (msg.params.name === 'usage') {
       const m = await ctx.me(token);
-      return reply(text({ month: m.month, usage: m.usage, limits: m.limits, balance: m.balance, payments: m.payments }));
+      return reply(text({ month: m.month, usage: m.usage, limits: m.limits, wallet_usdc: m.usdc ?? null, owed: m.owed, monthly_limit: m.limit ?? null, spend: m.spend, ...(m.credit > 0 && { credit: m.credit }), payments: m.payments }));
     }
     // publish, delete, delete_repo: through the gateway, as if POSTed to /api/publish, with the payment (if any) as its header.
     const { payment, ...sent } = args;

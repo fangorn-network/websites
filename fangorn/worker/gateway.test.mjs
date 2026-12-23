@@ -163,29 +163,31 @@ assert.equal(fac.settled.length, 1);
 await publish(failing, token, { repo: 'me', record: rec('q') }, post({}, { 'payment-signature': (await payFor((await call({ repo: 'me', record: rec('q') })).res)).signature }));
 assert.equal(fac.settled.length, 1);
 
-// with a balance: taken from it, no payment asked (so a cron with only its token keeps publishing), until it can't cover one
+// with a monthly limit: charged to their wallet, no payment asked (so a cron with only its token keeps publishing), up to it
 {
-  const balance = () => meterOf(ME).balance(), settled = fac.settled.length;
-  await meterOf(ME).topUp({ usd: 0.02, tx: '0xt', network: NET });
+  const owed = async () => (await meterOf(ME).account()).owed, settled = fac.settled.length, collected = [];
+  ctx.collect = async (a) => { collected.push(a); };
+  await meterOf(ME).setLimit(0.02);
   ({ res, out } = await call({ repo: 'me', record: rec('b1') }));
   assert.equal(res.status, 200, JSON.stringify(out));
-  assert.deepEqual([out.usage, await balance(), fac.settled.length], [{ paid: '$0.01' }, 0.01, settled]);
+  assert.deepEqual([out.usage, await owed(), fac.settled.length, collected], [{ paid: '$0.01' }, 0.01, settled, [ME]]);
   assert.equal((await meterOf(ME).state()).used.paid.commits, 2); // the x402 one above, and this
-  // a forward that fails, or throws, gives the money back
+  // a forward that fails, or throws, isn't owed
   assert.equal((await publish(failing, token, { repo: 'me', record: rec('b2') }, post({}))).status, 422);
   const down = { ...ctx, pool: { ...ctx.pool, app: async () => { throw new Error('pool down'); } } };
   await assert.rejects(publish(down, token, { repo: 'me', record: rec('b2') }, post({})), /pool down/);
-  assert.equal(await balance(), 0.01);
-  // a token that can't pay for things ("Your data": no `apps` scope) doesn't spend it
+  assert.equal(await owed(), 0.01);
+  // a token that can't pay for things ("Your data": no `apps` scope) charges nothing
   assert.equal((await publish(ctx, dataToken, { repo: 'me', record: rec('b3') }, post({}))).status, 402);
   // nor does anything where payments are off
   await assert.rejects(publish({ ...ctx, x402: null }, token, { repo: 'me', record: rec('b3') }, post({})), (e) => e.status === 402);
-  assert.equal(await balance(), 0.01);
-  // the last cent goes; then it's a 402 with a price, as before
+  assert.equal(await owed(), 0.01);
+  // the limit's last cent; then it's a 402 with a price, as before
   ({ out } = await call({ repo: 'me', record: rec('b4') }));
-  assert.deepEqual([out.usage, await balance()], [{ paid: '$0.01' }, 0]);
+  assert.deepEqual([out.usage, await owed()], [{ paid: '$0.01' }, 0.02]);
   ({ res, out } = await call({ repo: 'me', record: rec('b5') }));
   assert.deepEqual([res.status, out.price], [402, '$0.01']);
+  delete ctx.collect;
 }
 
 // unmetered (an app's agent card, worker/cards.js): goes through even with no x402, and counts against nothing

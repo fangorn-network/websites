@@ -33,7 +33,7 @@ The URL authorizes one import into the selected repo. Keep it private. The file 
 
 Each group of up to 500 records goes through ordinary metered publishing after the previous group succeeds.
 The response reports the confirmed count and transaction hashes. A quota refusal stops the import and reports
-the completed portion. Past the included allowance, bulk imports are paid from the balance. For a lost response, GET the same
+the completed portion. Past the included allowance, bulk imports are charged to the wallet, within its monthly limit. For a lost response, GET the same
 URL to check progress. Receipts remain available for 24 hours after the upload deadline. Check the repo
 before resubmitting any batch whose outcome is uncertain.
 

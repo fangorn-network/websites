@@ -1,10 +1,9 @@
 // Your apps in the pool, without the UI (src/Apps.jsx has that): the API client, the hooks over /api/apps, /api/rates
-// and /api/balance, and what an app's follow rules and prices mean.
+// and /api/limit, and what an app's follow rules and prices mean.
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from './authContext';
 import { followKind } from './deploy';
 import { DEFAULT_NET } from './fangorn';
-import { pay402, refusalOf } from './x402';
 import { truncate } from './format';
 
 const NET = DEFAULT_NET; // the site's (VITE_NETWORK)
@@ -42,35 +41,31 @@ export function useApi() {
     }
     if (res.status === 402) return { res, paymentRequired: true };
     const out = res.headers.get('content-type')?.includes('json') ? await res.json().catch(() => ({})) : {};
-    if (!res.ok) throw new Error(out.error || 'The account service is unavailable. Try again in a moment.');
+    // needsLimit / needsFunds: a paid view wants a monthly limit, or USDC in the wallet (worker/apps.js).
+    if (!res.ok) throw Object.assign(new Error(out.error || 'The account service is unavailable. Try again in a moment.'), { needsLimit: out.needsLimit, needsFunds: out.needsFunds });
     return out;
   }, [getAccessToken, address]);
 }
 
-/** A top-up of the apps balance, paid over x402 in USDC. → { topUp(usd), busy, error } */
-export function useTopUp(onDone) {
-  const { wallet, user } = useAuth();
+/** Sets the most the wallet may pay Fangorn a month (USD). → { save(usd), busy, error } */
+export function useLimit(onDone) {
   const api = useApi();
-  const [state, setState] = useState({ busy: null, error: null });
-  const topUp = async (usd) => {
-    setState({ busy: usd, error: null });
+  const [state, setState] = useState({ busy: false, error: null });
+  const save = async (usd) => {
+    setState({ busy: true, error: null });
     try {
-      const first = await api('POST', '/api/balance', { usd });
-      if (first.paymentRequired) {
-        const { headers } = await pay402(first.res, wallet, user.wallet.address, { maxUsd: usd });
-        const paid = await api('POST', '/api/balance', { usd }, headers);
-        if (paid.paymentRequired) throw new Error(`The payment didn’t go through: ${await refusalOf(paid.res) ?? 'the facilitator refused it'}.`);
-      }
-      setState({ busy: null, error: null });
+      await api('POST', '/api/limit', { usd });
+      setState({ busy: false, error: null });
       onDone?.();
-    } catch (e) {
-      setState({ busy: null, error: /rejected|denied|closed/i.test(e?.message ?? '') ? 'Cancelled.' : e?.message ?? String(e) });
-    }
+    } catch (e) { setState({ busy: false, error: e?.message ?? String(e) }); }
   };
-  return { topUp, ...state, ready: Boolean(wallet) };
+  return { save, ...state };
 }
 
-/** What an app costs to run (GET /api/rates): { idleMonth, per1kRecords, per1kSearches, searchIndex, minBalance, topUps }. */
+/** A limit as typed → dollars in whole cents, or null when it isn't one. */
+export const limitFrom = (text) => (/^\d+(\.\d{1,2})?$/.test(String(text).trim()) ? Number(text) : null);
+
+/** What an app costs to run (GET /api/rates): { idleMonth, per1kRecords, per1kSearches, searchIndex, minWallet, maxLimit }. */
 let ratesCache;
 export function useRates() {
   const [rates, setRates] = useState(ratesCache ?? null);
@@ -114,11 +109,11 @@ export function useApps({ withPersonal = false } = {}) {
   const refresh = () => setTick((n) => n + 1);
   // description: the app's `instructions`, which agents get when they connect and its agent card gives as its
   // description (worker/cards.js).
-  const create = async ({ name, follow, price, description, private: isPrivate }) => {
+  const create = async ({ name, follow, price, description, private: isPrivate, monthlyLimit }) => {
     const about = description?.trim();
     const made = await api('POST', '/api/apps', {
       name: slug(name), title: name.trim(), network: NET, follow, ...(about && { instructions: about }), ...(price && { prices: pricesOf(price) }),
-      ...(isPrivate && { private: true }),
+      ...(isPrivate && { private: true }), ...(monthlyLimit != null && { monthlyLimit }),
     });
     refresh();
     return made;

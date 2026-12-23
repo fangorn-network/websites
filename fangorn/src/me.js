@@ -88,7 +88,7 @@ export function save(blob, name) {
 /** Picked or dropped files → records for a private repo: one file record each, a random id, its name in the payload. Throws on a big one. */
 export function recordsOf(files) {
   return [...files].map((f) => {
-    if (f.size > MAX_FILE_BYTES) throw new Error(`${f.name} is over ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+    if (f.size > MAX_FILE_BYTES) throw new Error(`${f.name} is over ${MAX_FILE_BYTES / 1024 / 1024} MiB.`);
     return { id: opaqueId(), type: 'file', payload: { title: f.name, mime: f.type || 'application/octet-stream', size: f.size, file: f } };
   });
 }

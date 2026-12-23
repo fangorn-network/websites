@@ -19,10 +19,11 @@ const ctx = {
   pool: poolOf({ fetcher: fp.fetcher, token: 'admin' }),
   payToFor: async (o) => { payToAsked.push(o); return { payTo: PAID_TO }; }, x402: { network: 'eip155:8453', facilitator: 'https://facilitator.payai.network' },
   chain: { headOf: async (_n, pub, repo) => repo !== 'nothing' }, metered: true,
-  balance: async (o) => balances[o] ?? 0, billNow: async (o, n) => { billed.push(n); },
+  account: async (o) => ({ owed: 0, credit: 0, spent: 0, ...wallets[o], usdc: wallets[o]?.usdc ?? 0, limit: wallets[o]?.limit ?? null }),
+  setLimit: async (o, n) => { wallets[o] = { ...wallets[o], limit: n }; }, billNow: async (o, n) => { billed.push(n); },
 };
-const balances = { [ME]: 10, [YOU]: 10 }, billed = [];
-// Payments on, no free views, two in all: every app here runs on a balance (the tiers: src/tiers.js).
+const wallets = { [ME]: { usdc: 10, limit: 10 }, [YOU]: { usdc: 10, limit: 10 } }, billed = [];
+// Payments on, no free views, two in all: every app here is paid from a wallet (the tiers: src/tiers.js).
 setTiers({ free: { views: 0 }, payg: { views: 2 } });
 const a = apps(ctx);
 
@@ -154,30 +155,37 @@ await assert.rejects(a.remove(ME, 'u-abc0000000-sepolia'), (e) => e.status === 4
 assert.equal(routesOf({}), null);
 console.log('apps ok');
 
-// free is the personal app: any other app needs a balance (worker/billing.js), to make or to resume
+// free is the personal app: any other app needs a monthly limit and USDC in the wallet (worker/wallet.js), to make or to resume
 {
   const broke = '0x3333333333333333333333333333333333333333';
   setTiers({ free: { views: 0 } });
   const a2 = apps(ctx);
-  await assert.rejects(a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 403 && e.body?.topUp === true && /top up/.test(e.message));
-  balances[broke] = 0.5;
-  await assert.rejects(a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.body?.topUp === true);
-  balances[broke] = 5;
-  const made2 = await a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp` });
-  assert.equal(made2.name, 'freebie-sepolia');
+  const freebie = (o) => a2.create(broke, { name: 'freebie', network: 'baseSepolia', follow: `${A}/kelp`, ...o });
+  const needs = (k) => (e) => e.status === 403 && e.body?.[k] === true;
+  wallets[broke] = { usdc: 1.02 };
+  await assert.rejects(freebie(), (e) => needs('needsLimit')(e) && /max_usd_month/.test(e.message)); // never charged without their say
+  await assert.rejects(freebie({ monthlyLimit: 0.05 }), needs('needsLimit'));
+  await assert.rejects(freebie({ monthlyLimit: 'lots' }), (e) => e.status === 400);
+  wallets[broke] = { usdc: 0.05 };
+  await assert.rejects(freebie({ monthlyLimit: 1 }), (e) => needs('needsFunds')(e) && /you have \$0\.05/.test(e.message));
+  assert.equal(wallets[broke].limit, undefined); // refused: the limit isn't set either
+  wallets[broke] = { usdc: 1.02 }; // no $1 minimum, no top-up: the wallet's USDC is enough
+  const made2 = await freebie({ monthlyLimit: 1 });
+  assert.deepEqual([made2.name, wallets[broke].limit, 'monthlyLimit' in made2.config], ['freebie-sepolia', 1, false]);
   await a2.update(broke, 'freebie-sepolia', { paused: true });
-  balances[broke] = -0.01; // billed below zero while paused: no resuming until topped up
-  await assert.rejects(a2.update(broke, 'freebie-sepolia', { paused: false }), (e) => e.body?.topUp === true);
-  await assert.rejects(a2.action(broke, 'freebie-sepolia', 'resume'), (e) => e.body?.topUp === true);
-  balances[broke] = 2;
-  assert.equal((await a2.update(broke, 'freebie-sepolia', { paused: false })).config.paused, false);
+  wallets[broke] = { usdc: 0.5, limit: 1, owed: 0.45 }; // it wouldn't cover what's owed and a start
+  await assert.rejects(a2.update(broke, 'freebie-sepolia', { paused: false }), needs('needsFunds'));
+  await assert.rejects(a2.action(broke, 'freebie-sepolia', 'resume'), needs('needsFunds'));
+  wallets[broke] = { usdc: 5, limit: 1, spent: 1 };
+  await assert.rejects(a2.action(broke, 'freebie-sepolia', 'resume'), needs('needsLimit'));
+  assert.equal((await a2.update(broke, 'freebie-sepolia', { paused: false, monthlyLimit: 2 })).config.paused, false);
   // removing takes the last bill first
   await a2.remove(broke, 'freebie-sepolia');
   assert.ok(billed.includes('freebie-sepolia'));
   console.log('apps per plan ok');
 }
 
-// the free tier alone (no payments taken, BILLING unset): free.views apps besides the personal one, no balance needed
+// the free tier alone (no payments taken, BILLING unset): free.views apps besides the personal one, no wallet needed
 {
   const free = '0x4444444444444444444444444444444444444444';
   setTiers({ free: { views: 1 } });
@@ -197,16 +205,16 @@ console.log('apps ok');
   setTiers({ free: { views: 1 }, payg: { views: 2 } });
   assert.deepEqual([viewLimits(true), viewLimits(false)], [{ free: 1, most: 2 }, { free: 1, most: 1 }]);
   const a4 = apps(ctx);
-  assert.equal((await a4.create(both, { name: 'alpha', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'alpha-sepolia'); // no balance, no matter
-  await assert.rejects(a4.create(both, { name: 'beta', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 403 && e.body?.topUp === true && /past the free one/.test(e.message));
-  balances[both] = 5;
+  assert.equal((await a4.create(both, { name: 'alpha', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'alpha-sepolia'); // no USDC, no matter
+  await assert.rejects(a4.create(both, { name: 'beta', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 403 && e.body?.needsLimit === true && /past the free one/.test(e.message));
+  wallets[both] = { usdc: 5, limit: 1 };
   assert.equal((await a4.create(both, { name: 'beta', network: 'baseSepolia', follow: `${A}/kelp` })).name, 'beta-sepolia');
   await assert.rejects(a4.create(both, { name: 'toomany', network: 'baseSepolia', follow: `${A}/kelp` }), (e) => e.status === 409 && /2 views already/.test(e.message));
-  // out of balance: the free one still resumes, the paid one waits for a top-up
-  balances[both] = 0;
+  // out of USDC: the free one still resumes, the paid one waits for some
+  wallets[both] = { usdc: 0, limit: 1 };
   for (const n of ['alpha-sepolia', 'beta-sepolia']) await a4.update(both, n, { paused: true });
   assert.equal((await a4.update(both, 'alpha-sepolia', { paused: false })).config.paused, false);
-  await assert.rejects(a4.update(both, 'beta-sepolia', { paused: false }), (e) => e.body?.topUp === true);
+  await assert.rejects(a4.update(both, 'beta-sepolia', { paused: false }), (e) => e.body?.needsFunds === true);
   setTiers(TIERS);
   console.log('tiers ok');
 }

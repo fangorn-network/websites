@@ -75,7 +75,7 @@ const UNDER = [
 ];
 
 const QUESTIONS = [
-  ['What data works?', 'Anything you can express as typed records: rows, documents, listings, logs, catalog entries. A record is JSON, and it can carry a file of up to 5 MB. The view embeds the text of your records, so descriptive payloads retrieve better.'],
+  ['What data works?', 'Anything you can express as typed records: rows, documents, listings, logs, catalog entries. A record is JSON, and it can carry a file of up to 25 MiB. The view embeds the text of your records, so descriptive payloads retrieve better.'],
   ['How does payment work?', 'You set a price per call. A priced view answers an unpaid call with a 402, the caller signs a USDC payment over x402, and the call goes through. Settlement is peer to peer, straight to your wallet. Fangorn takes 0% of sales.'],
   ['Can a view be private?', 'Yes. A private view is sealed: its records are encrypted, it stays out of the registry, and only your tokens open it. Put a price on one and a paid call gets that call’s answer, opened, and nothing else.'],
   ['Do I need a wallet?', 'You need one, but you don’t need to bring one. Sign in with email and Fangorn creates an embedded wallet that signs your commits and receives your payments. Or connect your own.'],

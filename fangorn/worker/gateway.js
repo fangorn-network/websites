@@ -15,8 +15,8 @@
 //      a 404 saying to make an app that follows it. The personal app is the free, private one: it follows <address>/me
 //      and the private repos its owner made in it (addPrivateRepo: up to the tier's privateRepos), nothing else.
 //      A repo with an app of its own is indexed (and relayed) by that app.
-//   3. Metered (worker/meter.js): within the free tier, it goes; past it, it's paid from the caller's balance, if their
-//      token may pay (scope `apps`) and the balance covers it; else on its own over x402 (402 until the payment comes).
+//   3. Metered (worker/meter.js): within the free tier, it goes; past it, it's charged to the caller's wallet, if their
+//      token may pay (scope `apps`) and their monthly limit has room (worker/wallet.js); else on its own over x402 (402 until the payment comes).
 //   4. Forwarded with a derived grant (one app, these repos, this many signatures, minutes): over the POOL binding to a
 //      pooled app, over HTTPS to a dedicated one. The app's answer comes back, with `via` and `usage`.
 //   5. A pooled app is asked to run now, so the record is searchable in seconds.
@@ -194,21 +194,25 @@ export async function publish(ctx, token, body, req, { unmetered = false } = {})
   }
 
   const size = { commits: shape.commits, bytes: shape.bytes };
-  const held = await meter.reserve({ ...size, prepaid: Boolean(ctx.x402) && allows(g, 'apps') });
+  const held = await meter.reserve({ ...size, onAccount: Boolean(ctx.x402) && allows(g, 'apps') });
+  // Collect what's owed once it's worth it (worker/wallet.js), also when this one is refused: that's what clears the way.
+  const collect = () => ctx.waitUntil?.(Promise.resolve(ctx.collect?.(address)).catch(() => {}));
   if (held.ok) {
     const { charged } = held, release = () => meter.release({ ...size, charged });
     let res;
     try { res = await forward(); } catch (e) { await release(); throw e; }
     if (!res.ok) { await release(); return withVia(res, { via }); }
-    await (charged ? meter.paid({ ...size, usd: charged, prepaid: true }) : meter.landed());
+    await (charged ? meter.paid({ ...size, usd: charged, onAccount: true }) : meter.landed());
+    if (charged) collect();
     poke();
     return withVia(res, { via, usage: { paid: charged ? usd(charged) : false } });
   }
 
-  // Past the free tier, and not from the balance: this publish, paid on its own.
+  // Past the free tier, and not on their account: this publish, paid on its own.
   const account = `${site}/#/account`;
   const why = held.over === 'storage' ? 'your free storage is full' : "this month's free publishes are used";
   if (!ctx.x402) throw fail(402, held.over === 'storage' ? `${why}: that's the free tier's limit for now` : `${why}: more next month`, { body: { account, over: held.over } });
+  collect();
   const price = usd(held.due);
   const res = await ctx.x402.charge(req, price, forward, { body });
   if (res.status === 402) return withVia(res, { error: `${why}: this one costs ${price} (USDC, x402)`, price, account, over: held.over });

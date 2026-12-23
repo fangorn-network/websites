@@ -17,7 +17,7 @@ let next = () => json({ cids: { a: 'bafy' }, txHash: '0xt', via: { app: 'u-x' } 
 const ctx = {
   registry, json,
   publish: async (token, body, req) => { published.push({ token, body, payment: req.headers.get('payment-signature') }); return next(); },
-  me: async (token) => ({ address: '0xme', month: '2026-11', usage: { commits: 3 }, limits: { commits: 1000 }, balance: 4.5, payments: [], apps: [{ name: 'u-x', mcp: 'https://m', config: { follow: ['0xme/*'], paused: false } }] }),
+  me: async (token) => ({ address: '0xme', month: '2026-11', usage: { commits: 3 }, limits: { commits: 1000 }, usdc: 4.5, owed: 0.02, limit: 1, payments: [], apps: [{ name: 'u-x', mcp: 'https://m', config: { follow: ['0xme/*'], paused: false } }] }),
 };
 const personal = [];
 ctx.personal = async (token, tool, args) => { personal.push({ token, tool, args }); return { content: [{ type: 'text', text: JSON.stringify({ tool }) }] }; };
@@ -37,7 +37,7 @@ assert.deepEqual(JSON.parse(r.result.content[0].text), { cids: { a: 'bafy' }, tx
 assert.deepEqual(published[0], { token: 'fgn_g_t', body: { repo: 'notes', record: { id: 'a', type: 'note' } }, payment: null });
 assert.equal(JSON.parse((await rpc('tools/call', { name: 'whoami' }, 'fgn_g_t')).result.content[0].text).apps[0].mcp, 'https://m');
 const usage = JSON.parse((await rpc('tools/call', { name: 'usage' }, 'fgn_g_t')).result.content[0].text);
-assert.deepEqual([usage.usage.commits, usage.balance], [3, 4.5]);
+assert.deepEqual([usage.usage.commits, usage.wallet_usdc, usage.owed, usage.monthly_limit, 'balance' in usage], [3, 4.5, 0.02, 1, false]);
 
 // my_search / my_get: their personal app's own tools, with their token, me pinned for get
 r = await rpc('tools/call', { name: 'my_search', arguments: { query: 'receipt' } });

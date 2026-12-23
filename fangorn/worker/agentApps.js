@@ -27,15 +27,18 @@ const FOLLOW = {
   description: 'What it serves, as rules: "<0x publisher>/<repo>" one repo; "<0x publisher>/*" everything a publisher publishes; "<0x publisher>/<prefix>*" their repos starting with prefix; "<repo>" every repo with that name, from anyone; "<prefix>*" every repo starting with prefix, from anyone. The person\'s own address is in whoami.',
 };
 
+const LIMIT = { type: 'number', description: "The most the person agreed their wallet may pay Fangorn a month, in dollars, for everything past the free tier (all their apps and publishes, not this app alone). Needed the first time an app past the free ones is made or resumed; it replaces the limit they had. Only pass a number they said yes to" };
+
 export const APP_TOOLS = [
   {
     name: 'create_app',
-    description: "Make an app (a view) on Fangorn for the person: semantic search, an MCP server and a link to share, over the repos it follows (theirs, or anyone's), listed in Fangorn's registry so agents can find it, or private to the person. Needs a token that can do everything (scope apps). Outside the free tier an app costs what it uses, from the person's balance: tell them first. This is also how to start a new repo of the person's: follow \"<their address>/<new repo>\" (or add it to an app they have, with update_app), then publish into it; the repo exists from its first publish, and is private or public as the app is. The answer has its name (use that in update_app and remove_app), URL and MCP URL.",
+    description: "Make an app (a view) on Fangorn for the person: semantic search, an MCP server and a link to share, over the repos it follows (theirs, or anyone's), listed in Fangorn's registry so agents can find it, or private to the person. Needs a token that can do everything (scope apps). Outside the free tier an app costs what it uses, paid from the USDC in the person's wallet up to a monthly limit: tell them first, and pass the limit they agree to as max_usd_month. This is also how to start a new repo of the person's: follow \"<their address>/<new repo>\" (or add it to an app they have, with update_app), then publish into it; the repo exists from its first publish, and is private or public as the app is. The answer has its name (use that in update_app and remove_app), URL and MCP URL.",
     inputSchema: { type: 'object', required: ['name', 'follow'], properties: {
       name: { type: 'string', description: 'A short title, e.g. "Kelp surveys". Its URL name is made from it' },
       follow: FOLLOW,
       description: { type: 'string', description: 'What it is, for agents that connect to it and for its registry listing (up to 500 characters)' },
-      price: { type: 'number', description: 'Optional: dollars (USDC) a search or MCP call, paid to the person over x402. Omit for a free app' },
+      price: { type: 'number', description: 'Optional: dollars (USDC) per search, MCP call, view export or file download, paid to the person over x402. Omit for a free app' },
+      max_usd_month: LIMIT,
       private: { type: 'boolean', description: "Optional: true makes it private. What's published through it is sealed, and it isn't listed in the registry. The person reads it free (with their Fangorn token as the bearer on its MCP). Without a price nobody else reads it; with one, anyone who pays a call's price gets that call's answer, opened. Fixed once made" },
     } },
   },
@@ -47,6 +50,7 @@ export const APP_TOOLS = [
       follow: { ...FOLLOW, description: `The whole new list of rules (replaces the old). ${FOLLOW.description}` },
       description: { type: 'string' },
       price: { type: ['number', 'null'], description: 'Dollars a call, or null to make it free' },
+      max_usd_month: LIMIT,
       paused: { type: 'boolean', description: 'true pauses it (its link and MCP stop answering), false resumes it' },
     } },
   },
@@ -77,7 +81,7 @@ const shown = (a) => ({ name: a.name, url: a.url ?? null, mcp: a.mcp ?? null, fo
 
 /**
  * One app tool, for `owner`, over `apps` (worker/apps.js's apps(): create, update, remove). → what the agent gets.
- * Throws a status error on bad arguments or a refusal (the free tier's limit, no balance, not theirs).
+ * Throws a status error on bad arguments or a refusal (the free tier's limit, no monthly limit or USDC, not theirs).
  */
 export async function runAppTool(apps, owner, tool, args = {}) {
   if (tool === 'create_app') {
@@ -89,7 +93,7 @@ export async function runAppTool(apps, owner, tool, args = {}) {
     const made = await apps.create(owner, {
       name, title, network: network(), follow: followOf(args.follow),
       ...(description && { instructions: description }), ...(args.price != null && { prices: pricesOf(args.price) }),
-      ...(args.private && { private: true }),
+      ...(args.private && { private: true }), ...(args.max_usd_month != null && { monthlyLimit: args.max_usd_month }),
     });
     return shown(made);
   }
@@ -103,6 +107,7 @@ export async function runAppTool(apps, owner, tool, args = {}) {
       input.paused = args.paused;
     }
     if (!Object.keys(input).length) throw fail(400, 'nothing to change: pass follow, description, price or paused');
+    if (args.max_usd_month != null) input.monthlyLimit = args.max_usd_month;
     return shown(await apps.update(owner, name, input));
   }
   if (tool === 'remove_app') {

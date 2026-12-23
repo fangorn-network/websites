@@ -53,7 +53,7 @@ tool takes:
 | `repo` | Required. `me`, a private repo, or one a view of yours follows |
 | `record` | One record |
 | `records` | Many records in one commit, instead of `record` |
-| `file` | With one record: `{ json }` or `{ base64, mime }`, up to 5 MB. Becomes `payload.src` |
+| `file` | With one record: `{ json }` or `{ base64, mime }`, up to 25 MiB. Becomes `payload.src` |
 | `pin` | Payload keys holding references to pin to their current versions ([below](#references-and-pins)) |
 | `app` | Which view relays it, when several follow the repo |
 | `payment` | A signed x402 payment, for a publish past your free tier |
@@ -94,7 +94,7 @@ Earlier commits stay on IPFS and the chain, so anyone with an old CID can still 
 ### Files
 
 Send a file with one record as `file`: `{ "json": … }` (stored as JSON) or `{ "base64": "…", "mime": "…" }`, up to
-5 MB decoded. It's uploaded first; its CID becomes `payload.src` and its type `payload.mime`. Files are served at
+25 MiB decoded. It's uploaded first; its CID becomes `payload.src` and its type `payload.mime`. Files are served at
 `https://ipfs-test.fangorn.network/ipfs/<src>`, or through a view's `/file/{publisher}/{repo}/{id}`.
 
 ### References and pins
@@ -111,9 +111,9 @@ type }`) at publish time. The reference then always names exactly what you saw.
 
 | Status | Means |
 |---|---|
-| `400` | Malformed body, a type the view doesn't take, a file over 5 MB |
+| `400` | Malformed body, a type the view doesn't take, a file over 25 MiB |
 | `401` | No token, or not a Fangorn token |
-| `402` | Past the free tier, and your balance doesn't cover it: the answer and its `PAYMENT-REQUIRED` header say what this publish costs ([Pricing and limits](/reference/limits)) |
+| `402` | Past the free tier, and your monthly limit has no room for it: the answer and its `PAYMENT-REQUIRED` header say what this publish costs ([Pricing and limits](/reference/limits)) |
 | `403` | The token's scopes don't cover this repo |
 | `404` | Nothing of yours follows the repo: create a view that does |
 | `422` | The view's checks refused the record; `error` says why |
