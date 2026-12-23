@@ -29,7 +29,7 @@ export const TOOLS = [
       repo: { type: 'string', description: "Which of their repos: `me`, another private repo (whoami lists them), or one an app of theirs follows (whoami lists their apps' follow rules)" },
       record: RECORD,
       records: { type: 'array', items: RECORD, description: 'Many records in one commit, instead of record' },
-      file: { type: 'object', description: 'With one record: { json } (stored as JSON) or { base64, mime }, up to 5 MB; becomes payload.src' },
+      file: { type: 'object', description: 'With one record: { json } (stored as JSON) or { base64, mime }, up to 25 MiB decoded; becomes payload.src' },
       file_bulk: { type: 'object', required: ['format'], additionalProperties: false, properties: { format: { const: 'json-array', type: 'string' } },
         description: 'Import a local dataset (up to 8 MiB): use this with repo and optional app or pin. PUT the raw file to the returned uploadUrl. Accepts a JSON record array or {"records":[...]}. Each entry becomes a repo record. GET the same URL for confirmed progress after a lost response.' },
       pin: { type: 'array', items: { type: 'string' }, description: 'Payload keys holding references ({ publisher?, repo?, id }) to pin to their current versions' },
@@ -94,7 +94,7 @@ export const TOOLS = [
 ];
 const OURS = new Set(TOOLS.map((t) => t.name));
 const needsToken = (site = 'https://fangorn.network') => `This needs your Fangorn token: make one at ${site}/#/account, and add this server with the header Authorization: Bearer <token>.`;
-const INSTRUCTIONS = ' With the person\'s Fangorn token as this server\'s bearer: `my_search` and `my_get` read their private data (`me`, and private repos made with `create_repo`), `publish` adds to it (or to their other repos) and `delete` and `delete_repo` take records out, `whoami` and `usage` show their account, and `create_app`, `update_app` and `remove_app` run their apps.';
+const INSTRUCTIONS = ' With the person\'s Fangorn token as this server\'s bearer: `my_search` and `my_get` read their private data (`me`, and private repos made with `create_repo`), `publish` adds to it (or to their other repos) and `delete` and `delete_repo` take records out, `whoami` and `usage` show their account, `buy` purchases a file with explicit approval and a price cap, and `create_app`, `update_app` and `remove_app` run their apps.';
 
 const text = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] });
 const error = (v) => ({ ...text(v), isError: true });

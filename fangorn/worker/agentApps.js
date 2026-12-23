@@ -37,7 +37,7 @@ export const APP_TOOLS = [
       name: { type: 'string', description: 'A short title, e.g. "Kelp surveys". Its URL name is made from it' },
       follow: FOLLOW,
       description: { type: 'string', description: 'What it is, for agents that connect to it and for its registry listing (up to 500 characters)' },
-      price: { type: 'number', description: 'Optional: dollars (USDC) a search or MCP call, paid to the person over x402. Omit for a free app' },
+      price: { type: 'number', description: 'Optional: dollars (USDC) per search, MCP call, view export or file download, paid to the person over x402. Omit for a free app' },
       max_usd_month: LIMIT,
       private: { type: 'boolean', description: "Optional: true makes it private. What's published through it is sealed, and it isn't listed in the registry. The person reads it free (with their Fangorn token as the bearer on its MCP). Without a price nobody else reads it; with one, anyone who pays a call's price gets that call's answer, opened. Fixed once made" },
     } },

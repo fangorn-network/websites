@@ -43,7 +43,7 @@ Also served at `POST /publish`.
 |---|---|
 | `repo` | Which repo |
 | `record` \| `records` \| `commits` | One record; up to 500 in one commit; or up to 50 `{ repo, records, deletes?, replace?, pin? }` in one transaction |
-| `file` | With `record`: `{ json }` or `{ base64, mime }`, up to 5 MB |
+| `file` | With `record`: `{ json }` or `{ base64, mime }`, up to 25 MiB |
 | `pin` | Payload keys holding references to pin |
 | `deletes` | Record ids to take out |
 | `replace` | `true`: the commit's records become the whole state |

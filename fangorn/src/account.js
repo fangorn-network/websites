@@ -266,7 +266,7 @@ export function parseRecords(text, filename = '') {
 /** Files that read as rows: each row is its own record. Anything else is one record per file. */
 const TABULAR = /\.(csv|json|jsonl|ndjson)$/i;
 /** ponytail: a file is read whole into memory. Stream past this. */
-export const MAX_FILE_BYTES = 5 * 1024 * 1024; // the relay's limit (westmarch MAX_FILE)
+export const MAX_FILE_BYTES = 25 * 1024 * 1024; // the relay's limit (westmarch MAX_FILE)
 
 /**
  * Picked files → { records, columns }. A CSV or JSON file of rows becomes one record a row;
@@ -277,7 +277,7 @@ export const MAX_FILE_BYTES = 5 * 1024 * 1024; // the relay's limit (westmarch M
 export async function readFiles(files) {
   const records = [];
   for (const f of files) {
-    if (f.size > MAX_FILE_BYTES) throw new Error(`${f.name} is over ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+    if (f.size > MAX_FILE_BYTES) throw new Error(`${f.name} is over ${MAX_FILE_BYTES / 1024 / 1024} MiB.`);
     let rows = null;
     if (TABULAR.test(f.name)) {
       try { rows = parseRecords(await f.text(), f.name).records; } catch { /* not rows: publish the file itself */ }
@@ -311,7 +311,7 @@ export function cardFor({ publisher, repo, description }) {
   };
 }
 
-// The relay (westmarch's publisher) takes one file per call, up to 5 MB, and up to 500 records in a commit.
+// The relay (westmarch's publisher) takes one file per call, up to 25 MiB, and up to 500 records in a commit.
 export const RELAY_ROWS = 500;
 
 const base64Of = (blob) => new Promise((resolve, reject) => {

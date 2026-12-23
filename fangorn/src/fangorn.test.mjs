@@ -59,6 +59,9 @@ assert.throws(() => parseRecords('only-a-header\n', 'x.csv'), /header row/);
 
 // Any file: rows from a CSV, one record per other file, ids prefixed when there are several.
 const { readFiles } = await import('./account.js');
+const boundary = { name: 'sample.bin', size: 25 * 1024 * 1024 };
+assert.equal((await readFiles([boundary])).records[0].payload.size, boundary.size);
+await assert.rejects(readFiles([{ ...boundary, size: boundary.size + 1 }]), /over 25 MiB/);
 const pdf = new File(['%PDF-1.4 hi'], 'report.pdf', { type: 'application/pdf' });
 r = await readFiles([pdf]);
 assert.deepEqual(r.records[0], { id: 'report.pdf', type: 'file', payload: { title: 'report.pdf', mime: 'application/pdf', size: 11, file: pdf } });
