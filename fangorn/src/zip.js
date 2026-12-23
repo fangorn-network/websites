@@ -1,5 +1,5 @@
 // A ZIP of whole files, stored (not compressed): one download of a repo's records and files, with no dependency.
-// ponytail: built in memory, so a repo's files must fit in it (they're 5 MB each at most, a GB in all on the free
+// ponytail: built in memory, so a repo's files must fit in it (they're 25 MiB each at most, a GB in all on the free
 // tier); stream it (a service worker, or the File System Access API) if repos outgrow that. No ZIP64: 4 GB, 65,535 files.
 
 const TABLE = (() => {

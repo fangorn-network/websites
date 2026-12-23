@@ -379,7 +379,11 @@ async function me(env, address, site) {
 
 async function api(req, env, ctx, path) {
   const store = grants(env.GRANTS);
-  const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await req.clone().json().catch(() => ({})) : {};
+  // Publish passes the parsed body to the gateway and only reads headers afterward.
+  // Cloning here would retain another ~33 MiB of base64 at the file limit.
+  const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
+    ? await (path === '/api/publish' ? req : req.clone()).json().catch(() => ({}))
+    : {};
   // Sandbox only: a Fangorn token for one of SANDBOX_KEYS' names, without Privy.
   if (path === '/api/dev/token' && req.method === 'POST') {
     const keys = sandboxOf(env, req), account = keys?.[body.who];

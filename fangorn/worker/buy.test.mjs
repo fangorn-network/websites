@@ -11,7 +11,7 @@ import { routesOf } from './apps.js';
 import { pricesOf, PAID_ROUTES } from './agentApps.js';
 
 const NET = 'eip155:84532', SELLER = '0x' + '5e'.repeat(20), PUB = '0x' + 'ab'.repeat(20);
-const song = new TextEncoder().encode('ID3 pretend this is an mp3');
+let song = new TextEncoder().encode('ID3 pretend this is an mp3');
 
 // GET /file/* can be priced, and a per-call price covers it.
 assert.ok(PAID_ROUTES.includes('GET /file/*'));
@@ -86,5 +86,13 @@ await assert.rejects(buy(ctx, { ...grant, wallet: undefined }, args), (e) => e.s
 
 // askOf ignores a 402 that isn't x402 v2.
 assert.equal(askOf(new Response('{}', { status: 402 }), {}), null);
+
+// Exact decoded limit through paid delivery and the temporary link.
+song = new Uint8Array(25 * 1024 * 1024).fill(0xab);
+song[song.length - 1] = 0xcd;
+const large = await buy(ctx, grant, args);
+const download = await purchases(store).serve(large.download_url.split('/').pop());
+assert.equal(large.bytes, song.length);
+assert.ok(Buffer.from(await download.arrayBuffer()).equals(song));
 
 console.log('buy: ok');
