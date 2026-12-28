@@ -1,0 +1,9 @@
+{
+  // Sends www.fangorn.network to fangorn.network (Piedmont's records link to www).
+  "name": "fangorn-www-redirect",
+  "main": "index.js",
+  "compatibility_date": "2026-10-01",
+  "account_id": "0beaeb0776ca9e8404297afe0da73e5a",
+  "workers_dev": false,
+  "routes": [{ "pattern": "www.fangorn.network", "custom_domain": true }]
+}
