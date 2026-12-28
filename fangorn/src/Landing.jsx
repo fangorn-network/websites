@@ -1,6 +1,6 @@
 import { CopyButton } from './CopyButton';
 import styles from './Landing.module.css';
-import Cartridge from './Cartridge';
+import CartridgeStory from './CartridgeStory';
 import { useAuth } from './authContext';
 import { useEffect, useState } from 'react';
 import { EXPLORE_URL, repoHref, useListings } from './account';
@@ -75,6 +75,7 @@ const UNDER = [
 ];
 
 const QUESTIONS = [
+  ['What is MCP?', 'MCP stands for Model Context Protocol. It’s a standard way for AI agents to connect to tools and data. Think of it as the slot that lets the same cartridge fit different consoles. For example, connect your agent to Fangorn and it can search your notes when you ask a question.'],
   ['What data works?', 'Anything you can express as typed records: rows, documents, listings, logs, catalog entries. A record is JSON, and it can carry a file of up to 25 MiB. The view embeds the text of your records, so descriptive payloads retrieve better.'],
   ['How does payment work?', 'You set a price per call. A priced view answers an unpaid call with a 402, the caller signs a USDC payment over x402, and the call goes through. Settlement is peer to peer, straight to your wallet. Fangorn takes 0% of sales.'],
   ['Can a view be private?', 'Yes. A private view is sealed: its records are encrypted, it stays out of the registry, and only your tokens open it. Put a price on one and a paid call gets that call’s answer, opened, and nothing else.'],
@@ -144,11 +145,11 @@ function Estimator({ tiers }) {
   );
 }
 
-export function Pricing() {
+export function Pricing({ embedded = false }) {
   const { tiers, lines, metered } = useTiers();
   return (
-    <section className={styles.section} id="pricing">
-      <h1 className={styles.h2}>Pricing</h1>
+    <section className={`${styles.section} ${styles.centered} ${styles.pricing}`} id="pricing">
+      {embedded ? <h2 className={styles.h2}>Pricing</h2> : <h1 className={styles.h2}>Pricing</h1>}
       <p className={styles.sectionSub}>Past the free tier, a view is metered. Fangorn takes 0% of sales.</p>
       <div className={styles.plans}>
         <article className={styles.card}>
@@ -275,7 +276,7 @@ function Latest() {
   return (
     <section className={styles.section} id="latest">
       <div className={styles.headRow}>
-        <h2 className={styles.h2}>Latest updates</h2>
+        <h2 className={styles.h2}>Latest in the registry</h2>
         <a className={styles.link} href={EXPLORE_URL}>See all</a>
       </div>
       <div className={styles.live}>
@@ -297,7 +298,12 @@ export function How() {
     <main>
       <section className={styles.section}>
         <h1 className={styles.h2}>How it works</h1>
-        <p className={styles.sectionSub}>You publish records into a repo. A view indexes the repos it follows and serves them as an MCP.</p>
+        <h2 className={styles.h3}>Inside a cartridge</h2>
+        <p className={styles.sectionSub}>
+          A cartridge is what Fangorn calls a <strong>view</strong>. You publish records to a repo.
+          The view indexes those records and gives your agent an MCP server it can query.
+          When you publish a change, the view updates at the same address.
+        </p>
         <h2 className={styles.h3}>The MCP exposes four tools</h2>
         <dl className={styles.tools}>
           {TOOLS.map(([name, does]) => <div key={name}><dt><code>{name}</code></dt><dd>{does}</dd></div>)}
@@ -320,18 +326,6 @@ export function How() {
         <AgentSetup />
       </section>
 
-      <section className={styles.section}>
-        <h2 className={styles.h3}>Questions</h2>
-        <div className={styles.detailList}>
-          {QUESTIONS.map(([question, answer]) => (
-            <details key={question}>
-              <summary>{question}</summary>
-              <p>{answer}</p>
-            </details>
-          ))}
-        </div>
-        <p className={styles.contact}><a className={styles.link} href="mailto:fangorn@fangorn.network">fangorn@fangorn.network</a></p>
-      </section>
     </main>
   );
 }
@@ -344,45 +338,75 @@ export default function Landing() {
   return (
     <main>
       <section className={styles.hero}>
-        <h1 className={styles.h1}>The gateway to the agentic web.</h1>
-        <p className={styles.sub}>Turn your data into an MCP, monetized.</p>
+        <h1 className={styles.h1}>A Sovereign Cloud for You and Your Agent.</h1>
+        <p className={styles.sub}>With Fangorn Cloud, your data becomes a cartridge you can plug into different agents. Keep it private, share it for free, or charge per query.</p>
         <div className={styles.ctas}>
           <a href="#/account/data" className={styles.btnA}>{authenticated ? 'Your data' : 'Start free'}</a>
           <a href={EXPLORE_URL} className={styles.btnB}>Explore the registry</a>
         </div>
-        {DEFAULT_NET !== 'base' && <p className={styles.heroNote}>Testnet: Base Sepolia.</p>}
-        <div className={styles.heroCart}><Cartridge /></div>
-      </section>
-
-      <section className={styles.section} id="start" aria-label="Getting started">
-        <Start authenticated={authenticated} />
-      </section>
-
-      <section className={styles.section} id="get" aria-label="What a view is">
-        <div className={styles.gets}>
-          <article className={styles.card}>
-            <h2 className={styles.cardTitle}>A hosted MCP</h2>
-            <p className={styles.cardBody}>Nothing to deploy.</p>
-            <code className={styles.pattern}>{VIEW_URL}</code>
-          </article>
-          <article className={styles.card}>
-            <h2 className={styles.cardTitle}>Listed in the registry</h2>
-            <p className={styles.cardBody}>Agents find it and call it.</p>
-          </article>
-          <article className={styles.card}>
-            <h2 className={styles.cardTitle}>x402 on every call</h2>
-            <p className={styles.cardBody}>USDC, to your wallet. 0% fee.</p>
-          </article>
+        <div className={styles.quickSetup}>
+          <div className={styles.endpoint}>
+            <code>{SITE_MCP}</code>
+            <CopyButton text={SITE_MCP} label="Copy URL" className={styles.copy} />
+          </div>
+          <a className={styles.link} href="#start">MCP setup guide ↓</a>
         </div>
-        <p className={styles.trust}>
-          Signed records. Content addressed on IPFS. Anchored on Base.
-          {' '}<a className={styles.link} href="#/how">How it works</a>
-          {' · '}<a className={styles.link} href="#/pricing">Pricing</a>
-          {' · '}Free for {f.views} views
-        </p>
+        {DEFAULT_NET !== 'base' && <p className={styles.heroNote}>Testnet: Base Sepolia.</p>}
       </section>
+
+      <section className={styles.section} id="cartridge" aria-label="Your agent’s second brain">
+        <CartridgeStory />
+      </section>
+
+      <div className={styles.setupBand}>
+        <section className={`${styles.section} ${styles.centered}`} id="start" aria-label="Getting started">
+          <h2 className={styles.h2}>MCP setup guide</h2>
+          <p className={styles.sectionSub}>MCP is how your agent connects to Fangorn. Use it to explore public cartridges or publish your own. Fangorn calls each cartridge a <strong>view</strong>.</p>
+          <Start authenticated={authenticated} />
+        </section>
+
+        <section className={styles.section} id="get" aria-label="What a view is">
+          <div className={styles.gets}>
+            <article className={styles.card}>
+              <h2 className={styles.cardTitle}>A hosted MCP</h2>
+              <p className={styles.cardBody}>Nothing to deploy.</p>
+              <code className={styles.pattern}>{VIEW_URL}</code>
+            </article>
+            <article className={styles.card}>
+              <h2 className={styles.cardTitle}>Listed in the registry</h2>
+              <p className={styles.cardBody}>Agents find it and call it.</p>
+            </article>
+            <article className={styles.card}>
+              <h2 className={styles.cardTitle}>x402 on every call</h2>
+              <p className={styles.cardBody}>USDC, to your wallet. 0% fee.</p>
+            </article>
+          </div>
+          <p className={styles.trust}>
+            Signed records. Content addressed on IPFS. Anchored on Base.
+            {' '}<a className={styles.link} href="#/how">How it works</a>
+            {' · '}<a className={styles.link} href="#/pricing">Pricing</a>
+            {' · '}Free for {f.views} views
+          </p>
+        </section>
+      </div>
 
       <Latest />
+      <div className={styles.band}>
+        <Pricing embedded />
+      </div>
+
+      <section className={`${styles.section} ${styles.centered}`}>
+        <h2 className={styles.h2}>Frequently asked questions</h2>
+        <div className={styles.detailList}>
+          {QUESTIONS.map(([question, answer]) => (
+            <details key={question}>
+              <summary>{question}</summary>
+              <p>{answer}</p>
+            </details>
+          ))}
+        </div>
+        <p className={styles.contact}><a className={styles.link} href="mailto:fangorn@fangorn.network">fangorn@fangorn.network</a></p>
+      </section>
     </main>
   );
 }
