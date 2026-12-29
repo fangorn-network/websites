@@ -1,5 +1,6 @@
 // The agents Fangorn's MCP server is set up in, one way each: the landing page shows these without a token (public
 // search), the New token dialog (src/Agents.jsx) with one. Add a harness here and both pick it up.
+import { codexName } from '../oauthClients';
 import { DEFAULT_NET } from './fangorn';
 
 // This build's site: where it's served from. On a dev server (localhost) that's the deployed site of the build's
@@ -10,7 +11,7 @@ const here = typeof location === 'undefined' ? null : location;
 export const SITE = LOCAL ? 'http://localhost:8787' : !here || /^(localhost|127\.0\.0\.1)$/.test(here.hostname) ? DEPLOYED : here.origin;
 export const SITE_MCP = `${SITE}/mcp`;
 // The name the server is added under. The testnet site's differs, so an agent can have both.
-const NAME = new URL(SITE).hostname === 'sepolia.fangorn.network' ? 'fangorn-sepolia' : 'fangorn';
+const NAME = codexName(SITE);
 
 const auth = (t) => ({ Authorization: `Bearer ${t}` });
 const pretty = (v) => JSON.stringify(v, null, 2);
@@ -22,7 +23,7 @@ const pretty = (v) => JSON.stringify(v, null, 2);
 export const CLIENTS = [
   { key: 'claude-code', name: 'Claude Code', mark: 'claude', how: 'Run this in your terminal.',
     block: (url, t) => `claude mcp add --transport http ${NAME} ${url}${t ? ` \\\n  --header "Authorization: Bearer ${t}"` : ''}` },
-  { key: 'claude', name: 'Claude', mark: 'claude', token: false, how: 'In Claude: Settings, Connectors, Add custom connector. Paste this address.',
+  { key: 'claude', name: 'Claude', mark: 'claude', token: false, how: 'In Claude, add this address as a custom connector. Review any sign-in request before granting account access.',
     block: (url) => url },
   { key: 'codex', name: 'Codex', how: 'Run this in your terminal.',
     block: (url, t) => (t ? `export FANGORN_TOKEN=${t}\ncodex mcp add ${NAME} --url ${url} --bearer-token-env-var FANGORN_TOKEN` : `codex mcp add ${NAME} --url ${url}`) },

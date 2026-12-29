@@ -64,8 +64,8 @@ flowchart TB
 | Your own key (SDK) | You | Anything you sign yourself |
 | A view's gas key | The pool, sealed under its master key | Relayed transactions (it pays gas, never signs your updates) |
 | Repo keys of private views | The pool, wrapped under its master key | Nothing; they decrypt ([Sealed data](/protocol/sealing)) |
-| Fangorn tokens and grants | Hashes in KV | Authorize access |
-| [MCP OAuth](/reference/mcp#manage-an-oauth-connection) | Durable Objects store registrations, code hashes and encrypted copies of the underlying named token | Authorize access to the unified MCP server |
+| Fangorn tokens and grants | Hashes in account Durable Objects for new named tokens, in KV for earlier tokens and other grants | Authorize access |
+| [MCP OAuth](/reference/mcp#manage-an-oauth-connection) | Durable Objects store the registration signing key, code hashes and encrypted copies of the underlying named token | Authorize access to the unified MCP server |
 
 A view never holds your wallet key. For each publish it builds the commit, gets your signature from fangorn.network
 (which checks the grant: which app, which repos, how many signatures today), and relays it.

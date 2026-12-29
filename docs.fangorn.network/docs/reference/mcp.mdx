@@ -10,7 +10,7 @@ import TabItem from '@theme/TabItem';
 
 **URL:** `https://fangorn.network/mcp`. MCP over streamable HTTP, stateless: one JSON-RPC message per `POST`.
 
-Search and read public repos without signing in. For account tools, connect with OAuth in Codex or ChatGPT,
+Search and read public repos without signing in. For account tools, connect with OAuth in a supported client,
 or send a [Fangorn token](/reference/http#authentication) as `Authorization: Bearer fgn_g_…`.
 
 Each view has its own MCP server too, with `search`, `gist`, `repos`, `get`: see [View API](/reference/view-api#post-mcp).
@@ -40,7 +40,7 @@ then ask Codex to call `whoami`.
 
 **Switching from a bearer token?** Remove `bearer_token_env_var` and any static `Authorization` header
 from the existing Fangorn server entry. Keep the URL and run `codex mcp login fangorn`.
-If you used another server name, substitute it for `fangorn`. Revoke the old token separately if nothing else uses it.
+For staging at `https://sepolia.fangorn.network/mcp`, use `codex mcp login fangorn-sepolia`. If you chose a custom server name, use that name instead. Revoke the old token separately if nothing else uses it.
 
 </TabItem>
 <TabItem value="chatgpt" label="ChatGPT">
@@ -62,8 +62,9 @@ claude mcp add --transport http fangorn https://fangorn.network/mcp \
 </TabItem>
 <TabItem value="claude" label="Claude">
 
-**Settings → Connectors → Add custom connector**: `https://fangorn.network/mcp`. Custom connectors can't send a token
-yet, so this is read only.
+Add `https://fangorn.network/mcp` as a custom connector in Claude. Fangorn accepts the
+`/api/mcp/auth_callback` callback on `claude.ai` and `claude.com`. If Claude prompts you to connect,
+approve only if you want to grant **Everything**. For public searches, use a client that allows anonymous requests.
 
 </TabItem>
 <TabItem value="cursor" label="Cursor">
@@ -128,7 +129,9 @@ Any MCP client: a remote (streamable HTTP) server at `https://fangorn.network/mc
 ## Manage an OAuth connection
 
 Each login creates a separate entry under [Account → Tokens](https://fangorn.network/#/account).
-Look for `Local CLI (OAuth)` for Codex or `ChatGPT (OAuth)`, followed by a short identifier.
+The callback determines the label. Look for `Local CLI (OAuth)` for a loopback login such as Codex,
+or `ChatGPT`, `Claude`, `Cursor`, or `VS Code` followed by `(OAuth)` and a short identifier.
+You can have up to 20 named tokens and OAuth connections combined. If you reach that limit, revoke an unused entry before signing in again.
 Choose **Revoke** on that entry to disable access and refresh for that connection.
 Other clients and manual tokens keep working.
 
@@ -145,9 +148,14 @@ for HTTP API requests or direct access to a private view's MCP server.
 |---|---|
 | `GET /.well-known/oauth-protected-resource/mcp` | Discover the resource and authorization server |
 | `GET /.well-known/oauth-authorization-server` | Discover endpoints, scopes, and PKCE support |
-| `POST /oauth/register` | Register a public client with a ChatGPT or loopback callback |
+| `POST /oauth/register` | Register a public client with an allowed callback |
 | `GET /oauth/authorize` | Start the browser flow with an authorization code and PKCE (`S256`) |
 | `POST /oauth/token` | Exchange the code and verifier or rotate a refresh token |
+
+Fangorn accepts the ChatGPT and Claude connector callbacks, `cursor://anysphere.cursor-mcp/oauth/callback`,
+`https://vscode.dev/redirect`, and HTTP loopback URLs with an explicit port and a path.
+Anonymous `GET /mcp` returns `405` because the server accepts MCP messages over POST.
+Use the discovery endpoints above to start OAuth.
 
 Use `token_endpoint_auth_method=none`, request `fangorn` and optionally `offline_access`, and send the
 resource URL during authorization and token exchange. Use the exact registered redirect URI.

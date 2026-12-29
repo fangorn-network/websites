@@ -1,6 +1,6 @@
-// Public OAuth clients for /mcp. Registration doesn't establish identity. Show the
-// callback itself at consent and only accept ChatGPT or a local CLI listener.
-import { grants, sha256 } from './grants.js';
+// Public OAuth clients for /mcp. Registration doesn't establish identity.
+import { callbackClient } from '../oauthClients.js';
+import { grants, grantRef, MAX_NAMED, sha256 } from './grants.js';
 
 const scopes = ['fangorn', 'offline_access'];
 const types = ['authorization_code', 'refresh_token'];
@@ -14,15 +14,33 @@ const idPattern = /^[a-f0-9-]{36}$/;
 const stub = (env, id) => env.OAUTH.get(env.OAUTH.idFromName(id));
 const validScope = s => ['fangorn', 'fangorn offline_access', 'offline_access fangorn'].includes(s);
 
-function allowed(uri) {
-  if (typeof uri !== 'string') return false;
-  if (/^https:\/\/chatgpt\.com\/connector(?:_platform_oauth_redirect|\/oauth\/[a-zA-Z0-9_-]{1,200})$/.test(uri)) return true;
-  return /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):[1-9]\d{0,4}\/callback$/.test(uri) && URL.canParse(uri);
+// One signing key per deployment. The public client ID carries the registered
+// callbacks and issuer, so registration doesn't allocate storage per request or
+// expire while cached by a client. Legacy UUID registrations still work.
+const base64url = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+const decode = value => Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+async function registrationKey(env) {
+  const bytes = await stub(env, 'registration-key').registrationKey();
+  return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+async function register(env, origin, uris) {
+  const data = utf8.encode(JSON.stringify({ origin, uris, id: random() }));
+  const signature = await crypto.subtle.sign('HMAC', await registrationKey(env), data);
+  return base64url(data) + '.' + base64url(new Uint8Array(signature));
+}
+async function registration(env, id) {
+  if (idPattern.test(id)) return stub(env, id).registration();
+  if (!id || id.length > 6500 || !/^[\w-]+\.[\w-]{43}$/.test(id)) return null;
+  const [payload, mac] = id.split('.');
+  let bytes, signature;
+  try { bytes = decode(payload); signature = decode(mac); } catch { return null; }
+  if (!await crypto.subtle.verify('HMAC', await registrationKey(env), signature, bytes)) return null;
+  return JSON.parse(new TextDecoder().decode(bytes));
 }
 
 export async function challenge(verifier) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  return btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  return base64url(new Uint8Array(hash));
 }
 
 export const authenticate = origin => `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="fangorn"`;
@@ -41,12 +59,15 @@ export async function oauth(req, env, wallet) {
       authorization_response_iss_parameter_supported: true, scopes_supported: scopes });
   }
   if (pathname === '/oauth/register' && req.method === 'POST') {
+    if (env.OAUTH_REGISTRATIONS) {
+      const key = req.headers.get('CF-Connecting-IP') || 'local';
+      if (!(await env.OAUTH_REGISTRATIONS.limit({ key })).success) return reply({ error: 'temporarily_unavailable' }, 429);
+    }
     const body = await req.json().catch(() => null);
     const uris = body?.redirect_uris;
-    if (!Array.isArray(uris) || !uris.length || uris.length > 8 || !uris.every(allowed)) return error('invalid_redirect_uri');
+    if (!Array.isArray(uris) || !uris.length || uris.length > 8 || !uris.every(callbackClient)) return error('invalid_redirect_uri');
     if (body.token_endpoint_auth_method && body.token_endpoint_auth_method !== 'none') return error('invalid_client_metadata');
-    const client_id = random();
-    await stub(env, client_id).save({ uris, origin }, 365 * day);
+    const client_id = await register(env, origin, uris);
     return reply({ client_id, redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: types, response_types: ['code'] }, 201);
   }
   const approve = pathname === '/oauth/consent' && req.method === 'POST';
@@ -55,8 +76,8 @@ export async function oauth(req, env, wallet) {
     if (approve && typeof body?.query !== 'string') return error('invalid_request');
     const params = approve ? new URLSearchParams(body?.query) : searchParams;
     const { client_id, redirect_uri, response_type, state, code_challenge, code_challenge_method, scope = 'fangorn' } = Object.fromEntries(params);
-    if (new Set(params.keys()).size !== params.size || !idPattern.test(client_id)) return error('invalid_request');
-    const client = await stub(env, client_id).registration();
+    if (new Set(params.keys()).size !== params.size || !callbackClient(redirect_uri)) return error('invalid_request');
+    const client = await registration(env, client_id);
     // Vite proxies consent to 127.0.0.1 even when the CLI used localhost.
     const issuer = approve && local(origin) && local(client?.origin) ? client.origin : origin;
     if (client?.origin !== issuer || !client.uris.includes(redirect_uri)) return error('invalid_redirect_uri');
@@ -68,12 +89,20 @@ export async function oauth(req, env, wallet) {
       const site = local(origin) ? 'http://localhost:5173' : origin;
       return new Response(null, { status: 302, headers: { location: site + '/#/oauth?' + params, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
     }
+    let identity;
+    if (body.preview === true || body.allow === true) {
+      identity = await wallet();
+      const store = grants(env.GRANTS, env.OAUTH);
+      if ((await store.named(identity.who.user)).length >= MAX_NAMED) {
+        return reply({ error: `You have ${MAX_NAMED} tokens. Revoke one in Account → Tokens, then try again.` }, 409);
+      }
+    }
     if (body.preview === true) return reply({ callback: redirect_uri });
     const target = new URL(redirect_uri);
     if (state !== undefined) target.searchParams.set('state', state);
     target.searchParams.set('iss', issuer);
     if (body.allow === true) {
-      const { who, aud } = await wallet();
+      const { who, aud } = identity;
       const id = random(), code = id + '.' + secret();
       await stub(env, id).save({ client_id, redirect_uri, code_challenge, scope, resource: issuer + '/mcp', who, aud, code: await sha256(code) }, 5 * 60000);
       target.searchParams.set('code', code);
@@ -91,7 +120,7 @@ export async function oauth(req, env, wallet) {
     // Only pass the expected fields across the Durable Object RPC boundary.
     const { grant_type, client_id, code, code_verifier, redirect_uri, refresh_token, scope } = p;
     const result = await stub(env, id).exchange(id, resource, { grant_type, client_id, code, code_verifier, redirect_uri, refresh_token, scope });
-    return result.error ? error(result.error) : reply(result);
+    return reply(result, result.error ? 400 : 200);
   }
   return error('invalid_request');
 }
@@ -123,21 +152,28 @@ export function access(s, resource, token) {
   return s?.resource === resource && s.until > Date.now() ? open(token, s.access) : null;
 }
 
-// One Durable Object per registration or authorization. Serialize exchanges so
+// One Durable Object per authorization. Serialize exchanges so
 // two concurrent calls cannot redeem the same code or rotate the same refresh token.
 export async function exchange(storage, env, id, resource, p) {
   const s = await storage.get('state');
   const invalid = { error: 'invalid_grant' };
   if (!s || s.expires <= Date.now() || s.resource !== resource || s.client_id !== p.client_id) return invalid;
-  const store = grants(env.GRANTS);
+  const store = grants(env.GRANTS, env.OAUTH);
   let grant, used;
   if (p.grant_type === 'authorization_code') {
     if (!s.code || s.code !== await sha256(p.code) || s.redirect_uri !== p.redirect_uri ||
         !/^[\w.~_-]{43,128}$/.test(p.code_verifier) || await challenge(p.code_verifier) !== s.code_challenge) return invalid;
-    const name = s.redirect_uri.startsWith('https:') ? 'ChatGPT' : 'Local CLI';
+    const name = callbackClient(s.redirect_uri);
     s.expires = Date.now() + 30 * day;
-    grant = await store.issueGlobal(s.who, 'agent', { aud: s.aud, name: `${name} (OAuth) ${id.slice(0, 8)}`, expires: s.expires });
-    s.grantHash = await sha256(grant);
+    try {
+      grant = await store.issueGlobal(s.who, 'agent', { aud: s.aud, name: `${name} (OAuth) ${id.slice(0, 8)}`, expires: s.expires });
+    } catch (e) {
+      // A competing approval may have taken the last slot since consent.
+      if (e.status !== 409) throw e;
+      await storage.deleteAll();
+      return { error: 'invalid_grant', error_description: 'Token limit reached. Revoke a token and sign in again.' };
+    }
+    s.grantHash = await grantRef(grant);
     delete s.code;
     delete s.who;
     delete s.aud;

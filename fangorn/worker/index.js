@@ -63,7 +63,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { PrivyClient } from '@privy-io/node';
 import { deployedNetwork } from '@fangorn-network/westmarch/core/network';
-import { grants, appOf, reposOf, perDayOf, updateFor, allows, scopesOf, grantView, SITE_AUD, MAX_BATCH } from './grants.js';
+import { activeNamed, addNamed, grants, appOf, reposOf, perDayOf, updateFor, allows, scopesOf, grantView, SITE_AUD, MAX_BATCH } from './grants.js';
 import { github, chain, facilitator, ledger, deploy, FREE_SLOTS } from './deploy.js';
 import { apps, route as appsRoute, viewLimits } from './apps.js';
 import { publish, mcpPublish, personalName, ensurePersonal, addPrivateRepo, removePrivateRepo, privateReposOf } from './gateway.js';
@@ -172,7 +172,7 @@ async function callerOf(req, env, scope) {
   if (local) return local.address;
   if (!t) throw fail(401, 'Authorization: Bearer <your Fangorn token>');
   if (t.startsWith('fgn_')) {
-    const g = await grants(env.GRANTS).ofFor(t, SITE_AUD);
+    const g = await grants(env.GRANTS, env.OAUTH).ofFor(t, SITE_AUD);
     if (!g || g.kind !== 'global') throw fail(401, 'not a Fangorn token for fangorn.network: make one at fangorn.network/#/account');
     if (scope && !allows(g, scope)) throw fail(403, `this token can't manage or pay for apps: connect an agent with a token that can do "Everything" at fangorn.network/#/account`);
     return g.address;
@@ -284,12 +284,12 @@ function wallFor(env, route, description) {
 
 // One reader per isolate, so its session tokens are reused (worker/mine.js).
 let reader;
-const mineOf = (env) => (reader ??= mine({ pool: poolFrom(env), grants: grants(env.GRANTS) }));
+const mineOf = (env) => (reader ??= mine({ pool: poolFrom(env), grants: grants(env.GRANTS, env.OAUTH) }));
 
 /** Gateway context for /api/publish and MCP publish. */
 const meteredOf = (env) => env.BILLING === 'metered';
 const gatewayOf = (env, ctx, path = '/api/publish', site) => ({
-  grants: grants(env.GRANTS), meter: meterOf(env), pool: poolFrom(env), fetcher: fetch, site,
+  grants: grants(env.GRANTS, env.OAUTH), meter: meterOf(env), pool: poolFrom(env), fetcher: fetch, site,
   x402: meteredOf(env) ? wallFor(env, `POST ${path}`, 'one publish past the free tier') : null, collect: collectOf(env), waitUntil: (p) => ctx?.waitUntil?.(p),
 });
 
@@ -379,7 +379,7 @@ async function me(env, address, site) {
 }
 
 async function api(req, env, ctx, path) {
-  const store = grants(env.GRANTS);
+  const store = grants(env.GRANTS, env.OAUTH);
   // Publish passes the parsed body to the gateway and only reads headers afterward.
   // Cloning here would retain another ~33 MiB of base64 at the file limit.
   const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
@@ -539,6 +539,34 @@ async function registry(req, path, env) {
 }
 
 export class OAuth extends DurableObject {
+  async registrationKey() {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const existing = await this.ctx.storage.get('key');
+      if (existing) return existing;
+      const key = crypto.getRandomValues(new Uint8Array(32));
+      await this.ctx.storage.put('key', key);
+      return key;
+    });
+  }
+  async named() { return activeNamed(this.ctx.storage); }
+  async byHash(hash) {
+    const grant = (await this.named()).find(g => g.hash === hash);
+    if (!grant) return null;
+    delete grant.hash;
+    return grant;
+  }
+  async addNamed(grant) {
+    return this.ctx.blockConcurrencyWhile(() => addNamed(this.ctx.storage, this.env.GRANTS, grant));
+  }
+  async removeNamed(id) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const entries = await this.named();
+      if (!entries.some(g => g.id === id)) return false;
+      await this.ctx.storage.put('named', entries.filter(g => g.id !== id));
+      return true;
+    });
+  }
+  async clearNamed() { await this.ctx.storage.delete('named'); }
   async save(data, ttl) {
     const expires = Date.now() + ttl;
     await this.ctx.storage.setAlarm(expires);
@@ -546,7 +574,11 @@ export class OAuth extends DurableObject {
   }
   async registration() {
     const s = await this.ctx.storage.get('state');
-    return s?.uris && s.expires > Date.now() ? s : null;
+    if (!s?.uris || s.expires <= Date.now()) return null;
+    // Keep pre-upgrade UUID registrations alive while clients still use them.
+    const year = 365 * 86400000;
+    if (s.expires - Date.now() < year / 2) await this.save(s, year);
+    return s;
   }
   async exchange(id, resource, params) {
     return this.ctx.blockConcurrencyWhile(() => exchange(this.ctx.storage, this.env, id, resource, params));
@@ -577,11 +609,13 @@ export default {
       if (path === '/mcp') {
         const token = bearer(req);
         const challenge = authenticate(url.origin);
-        if (!token && req.method === 'GET') return new Response(null, { status: 401, headers: { ...CORS, 'www-authenticate': challenge } });
+        // This transport doesn't offer an SSE stream. Anonymous probes must
+        // not trigger login. Explicit OAuth clients can use well-known discovery.
+        if (!token && req.method === 'GET') return new Response(null, { status: 405, headers: { ...CORS, allow: 'POST, OPTIONS' } });
         let grant;
         if (token?.startsWith('fgn_o.')) {
           grant = await resolveAccess(env, url.origin + '/mcp', token);
-          if (!grant || !await grants(env.GRANTS).ofFor(grant, SITE_AUD)) {
+          if (!grant || !await grants(env.GRANTS, env.OAUTH).ofFor(grant, SITE_AUD)) {
             return new Response(null, { status: 401, headers: { ...CORS, 'www-authenticate': challenge + ', error="invalid_token"' } });
           }
           // Keep both credentials out of calls forwarded to the registry.
@@ -594,7 +628,7 @@ export default {
           registry: (r) => registry(r, '/mcp', env),
           publish: async (token, body, r) => publish(gatewayOf(env, ctx, '/mcp', url.origin), token, body, r),
           site: url.origin,
-          prepareBulk: (token, args) => prepareBulk(env.BULK_UPLOADS, grants(env.GRANTS), url.origin, token, args),
+          prepareBulk: (token, args) => prepareBulk(env.BULK_UPLOADS, grants(env.GRANTS, env.OAUTH), url.origin, token, args),
           me: async (token) => me(env, await callerOf(new Request(req.url, { headers: { authorization: `Bearer ${token}` } }), env), url.origin),
           personal: async (token, tool, args) => personalTool(env, token, tool, args),
           createRepo: async (token, name) => {
@@ -602,7 +636,7 @@ export default {
             return addPrivateRepo({ pool: poolFrom(env) }, address, name);
           },
           buy: async (token, args) => {
-            const g = await grants(env.GRANTS).ofFor(token, SITE_AUD);
+            const g = await grants(env.GRANTS, env.OAUTH).ofFor(token, SITE_AUD);
             if (!g || g.kind !== 'global') throw fail(401, 'not a Fangorn token for fangorn.network: make one at fangorn.network/#/account');
             if (!allows(g, 'apps')) throw fail(403, 'this token can\'t pay for things: connect an agent with a token that can do "Everything" at fangorn.network/#/account');
             return buy({ pool: poolFrom(env), signer: walletSigner(env, req), keep: purchases(env.GRANTS).keep, site: url.origin, network: x402Of(env).network }, g, args);

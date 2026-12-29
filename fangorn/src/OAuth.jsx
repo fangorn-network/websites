@@ -1,3 +1,4 @@
+import { callbackClient } from '../oauthClients';
 import { useState } from 'react';
 import { useApi } from './appsApi';
 import { useAuth } from './authContext';
@@ -10,7 +11,9 @@ export default function OAuth({ query }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const callback = new URLSearchParams(query).get('redirect_uri');
-  if (window.top !== window.self || !callback) return <main className="appSplash">Open the login link in a new tab.</main>;
+  const client = callbackClient(callback);
+  if (!client) return <main className="appSplash">Unsupported callback. Start again from your app.</main>;
+  if (window.top !== window.self) return <main className="appSplash">Open the login link in a new tab.</main>;
 
   async function decide(allow) {
     setBusy(true);
@@ -33,7 +36,7 @@ export default function OAuth({ query }) {
     <main className="appSplash">
       <section className="signIn" style={{ maxWidth: '32rem', overflowWrap: 'anywhere' }}>
         <h1>Connect to Fangorn</h1>
-        <p>Continue only if you started this login {callback.startsWith('https://chatgpt.com/') ? 'in ChatGPT' : 'from a trusted app on this computer'}. The login code will go to</p>
+        <p>Continue only if you started this login {client === 'Local CLI' ? 'from a trusted app on this computer' : `in ${client}`}. The login code will go to</p>
         <code>{callback}</code>
         <p>For 30 days this app can read your private data, publish and delete records, manage views, and spend funds from your wallet on purchases and paid services. You can revoke access in your account.</p>
         {!ready ? <p>Loading…</p> : authenticated ? <>

@@ -31,7 +31,7 @@ A Fangorn token carries scopes. The account page offers two presets:
 | **Everything** (`agent`) | `me`, `publish`, `apps` | read and add to private data, publish to any of your repos, make, change and pay for views |
 | **Your data only** (`data`) | `me` | publish into `me`, and read `me` and your other private repos |
 
-A request outside its token's scopes is `403`. Fangorn stores manual token hashes in KV. Revocation can take up to a minute to propagate.
+A request outside its token's scopes is `403`. New named tokens and OAuth connections share a limit of 20 per account. Revocation of older KV tokens can take up to a minute to propagate.
 
 ## Publishing
 
