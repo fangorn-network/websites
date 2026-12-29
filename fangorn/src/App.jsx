@@ -5,6 +5,7 @@ import Landing, { How, Pricing } from './Landing';
 import { Footer } from './Footer';
 import Home from './Home';
 import Connect from './Connect';
+import OAuth from './OAuth';
 import Explore from './Explore';
 import RepoPage from './RepoPage';
 import Deploy from './Deploy';
@@ -56,6 +57,7 @@ export default function App() {
     else window.scrollTo(0, 0);
   }, [route]);
   const page =
+    route === '#/oauth' ? <OAuth key={hash} query={queryString} /> :
     isAccount ? <Account path={route.split('/').slice(2)} /> :
     isExplore ? <Explore query={new URLSearchParams(queryString).get('q')?.trim() ?? ''} /> :
     // #/connect?app=…&repos=…: any app asking to publish for you (worker/index.js signs for it).

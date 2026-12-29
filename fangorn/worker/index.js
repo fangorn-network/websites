@@ -77,6 +77,7 @@ import { cardFor, cardPathOf, bindCard, unbindCard } from './cards.js';
 import { priced, PAYMENT_HEADERS, NETWORK, FACILITATOR_MAINNET } from './x402.js';
 import { getAddress } from 'viem';
 import { prepareBulk, handleBulk, uploadStub } from './bulk.js';
+import { oauth, exchange, resolveAccess, authenticate, access } from './oauth.js';
 import { mcp } from './mcp.js';
 import { buy, purchases } from './buy.js';
 import { mine, personalCall } from './mine.js';
@@ -89,7 +90,7 @@ const REGISTRY = 'https://registry-sepolia.fangorn.network'; // REGISTRY_URL ove
 const CORS = {
   'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE',
   'access-control-allow-headers': `content-type, authorization, mcp-protocol-version, ${PAYMENT_HEADERS.request}`,
-  'access-control-expose-headers': PAYMENT_HEADERS.expose,
+  'access-control-expose-headers': `www-authenticate, ${PAYMENT_HEADERS.expose}`,
 };
 const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...CORS } });
 const withCors = (res) => { const out = new Response(res.body, res); for (const [k, v] of Object.entries(CORS)) out.headers.set(k, v); return out; };
@@ -537,12 +538,36 @@ async function registry(req, path, env) {
   return new Response(res.body, { status: res.status, headers: { ...Object.fromEntries(res.headers), ...CORS } });
 }
 
+export class OAuth extends DurableObject {
+  async save(data, ttl) {
+    const expires = Date.now() + ttl;
+    await this.ctx.storage.setAlarm(expires);
+    await this.ctx.storage.put('state', { ...data, expires });
+  }
+  async registration() {
+    const s = await this.ctx.storage.get('state');
+    return s?.uris && s.expires > Date.now() ? s : null;
+  }
+  async exchange(id, resource, params) {
+    return this.ctx.blockConcurrencyWhile(() => exchange(this.ctx.storage, this.env, id, resource, params));
+  }
+  async access(resource, token) {
+    return access(await this.ctx.storage.get('state'), resource, token);
+  }
+  async alarm() { await this.ctx.storage.deleteAll(); }
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url), path = url.pathname === '/publish' ? '/api/publish' : url.pathname;
     try { setTiers(env.TIERS); setNetwork(env.FANGORN_NETWORK); } catch (e) { return json({ error: e.message }, 500); } // a typo in TIERS fails loudly, not as wrong limits
-    if (req.method === 'OPTIONS' && (path === '/mcp' || path.startsWith('/api/') || path.startsWith('/apps/'))) return new Response(null, { headers: CORS });
+    const authRoute = path.startsWith('/oauth/') || path.startsWith('/.well-known/oauth-');
+    if (req.method === 'OPTIONS' && (authRoute || path === '/mcp' || path.startsWith('/api/') || path.startsWith('/apps/'))) return new Response(null, { headers: CORS });
     try {
+      if (authRoute) return withCors(await oauth(req, env, async () => {
+        const who = localCaller(env, req) ?? await walletOf(privyOf(env), bearer(req));
+        return { who, aud: presetAud(who.address) };
+      }));
       if (path === '/api/repos' && req.method === 'GET') return registry(req, path, env);
       if (path === '/api/health' && req.method === 'GET') return json(await health(env));
       const bought = req.method === 'GET' && path.match(/^\/api\/purchases\/([0-9a-f]{48})$/);
@@ -550,7 +575,22 @@ export default {
       const upload = path.match(/^\/api\/publish-uploads\/([0-9a-f-]{36})$/);
       if (upload) return withCors(await uploadStub(env.BULK_UPLOADS, upload[1]).fetch(req));
       if (path === '/mcp') {
+        const token = bearer(req);
+        const challenge = authenticate(url.origin);
+        if (!token && req.method === 'GET') return new Response(null, { status: 401, headers: { ...CORS, 'www-authenticate': challenge } });
+        let grant;
+        if (token?.startsWith('fgn_o.')) {
+          grant = await resolveAccess(env, url.origin + '/mcp', token);
+          if (!grant || !await grants(env.GRANTS).ofFor(grant, SITE_AUD)) {
+            return new Response(null, { status: 401, headers: { ...CORS, 'www-authenticate': challenge + ', error="invalid_token"' } });
+          }
+          // Keep both credentials out of calls forwarded to the registry.
+          const headers = new Headers(req.headers);
+          headers.delete('authorization');
+          req = new Request(req, { headers });
+        }
         return await mcp(req, {
+          grant, challenge,
           registry: (r) => registry(r, '/mcp', env),
           publish: async (token, body, r) => publish(gatewayOf(env, ctx, '/mcp', url.origin), token, body, r),
           site: url.origin,

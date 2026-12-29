@@ -14,7 +14,7 @@ and searched like anything else, for you.
 Every account has a private repo called `me`, in a **personal app** made on first use. It's free and doesn't count as
 one of your views.
 
-From an agent with your token:
+Connect your agent with [OAuth or a Fangorn token](/reference/mcp#add-it-to-your-agent), then try these requests.
 
 > Save this to Fangorn: my dentist is Dr. Ortiz, next appointment 14 January.
 
@@ -30,7 +30,7 @@ Over HTTP: `POST /api/publish` with `"repo": "me"`. Reading `me` over HTTP is fo
 
 `create_repo` makes another private repo beside `me`, for one kind of thing (`recipes`, `receipts`). Up to five on the
 free tier. Same tools: `publish` into it, `my_search` and `my_get` read it (pass `repo`). Publishing into a repo other than `me`
-needs a token that can do **Everything**.
+requires **Everything**, available through OAuth or a manual token.
 
 Over HTTP: `POST /api/me/repos { "name": "recipes" }`; `DELETE /api/me/repos/recipes` stops following it (what was
 published stays on chain, sealed).
