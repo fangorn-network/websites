@@ -15,6 +15,7 @@ see [View API](/reference/view-api).
 
 | Credential | Looks like | Where you get it | Used for |
 |---|---|---|---|
+| **[MCP OAuth access token](/reference/mcp#manage-an-oauth-connection)** | `fgn_o.…` | Your MCP client manages it after browser login | Only `https://fangorn.network/mcp` |
 | **Fangorn token** | `fgn_g_…` | Account → New token, or `POST /api/tokens` | everything below that takes a token, `/mcp`, your private views |
 | **Per-app grant** | opaque | a person approves an app at its `connect` link | that app's own `/publish`, on that person's repos |
 | **x402 payment** | `PAYMENT-SIGNATURE` header | signed by the payer's wallet | priced routes, publishes past the free tier |
@@ -28,9 +29,9 @@ A Fangorn token carries scopes. The account page offers two presets:
 | Preset | Scopes | Can |
 |---|---|---|
 | **Everything** (`agent`) | `me`, `publish`, `apps` | read and add to private data, publish to any of your repos, make, change and pay for views |
-| **Your data** (`data`) | `me` | publish into `me`, and read `me` and your other private repos |
+| **Your data only** (`data`) | `me` | publish into `me`, and read `me` and your other private repos |
 
-A request outside its token's scopes is `403`. Tokens are stored hashed; a revoked token stops working within a minute.
+A request outside its token's scopes is `403`. New named tokens and OAuth connections share a limit of 20 per account. Revocation of older KV tokens can take up to a minute to propagate.
 
 ## Publishing
 
@@ -81,7 +82,8 @@ digits, dots, dashes, underscores.
 
 A signed-in session only (the website's Privy access token, not a Fangorn token). `POST { preset?, name? }` →
 `{ token, address, preset, scopes }`. Without `name` it replaces that preset's last token. `DELETE { preset? }` or
-`{ id }` revokes.
+`{ id }` revokes. `GET` lists named tokens, including OAuth connections. Use `DELETE` with the listed `id`
+to revoke just one connection. An empty `DELETE` body revokes all tokens and OAuth connections.
 
 ## Apps
 

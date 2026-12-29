@@ -10,16 +10,48 @@ import TabItem from '@theme/TabItem';
 
 **URL:** `https://fangorn.network/mcp`. MCP over streamable HTTP, stateless: one JSON-RPC message per `POST`.
 
-One server finds, reads, publishes and manages views. The registry's tools need nothing. The rest need your
-[Fangorn token](/reference/http#authentication) as `Authorization: Bearer fgn_g_…`.
+Search and read public repos without signing in. For account tools, connect with OAuth in a supported client,
+or send a [Fangorn token](/reference/http#authentication) as `Authorization: Bearer fgn_g_…`.
 
 Each view has its own MCP server too, with `search`, `gist`, `repos`, `get`: see [View API](/reference/view-api#post-mcp).
 
 ## Add it to your agent
 
-Leave out the token line to read only.
+OAuth grants **Everything**. The agent can read private data, publish and delete records, manage views,
+and spend wallet funds on purchases and paid services. For narrower access, create a **Your data only**
+token in [Account](https://fangorn.network/#/account) and use a client that supports bearer headers.
 
 <Tabs groupId="agent">
+<TabItem value="codex" label="Codex">
+
+```bash
+codex mcp add fangorn --url https://fangorn.network/mcp
+```
+
+If setup doesn't start login, run this command and open the link it prints.
+
+```bash
+codex mcp login fangorn
+```
+
+Sign in with email through Privy. Check that you started the login on this computer and that the callback
+points to a local address such as `http://127.0.0.1:PORT/callback`. Check the wallet, choose **Allow access**,
+then ask Codex to call `whoami`.
+
+**Switching from a bearer token?** Remove `bearer_token_env_var` and any static `Authorization` header
+from the existing Fangorn server entry. Keep the URL and run `codex mcp login fangorn`.
+For staging at `https://sepolia.fangorn.network/mcp`, use `codex mcp login fangorn-sepolia`. If you chose a custom server name, use that name instead. Revoke the old token separately if nothing else uses it.
+
+</TabItem>
+<TabItem value="chatgpt" label="ChatGPT">
+
+1. Add `https://fangorn.network/mcp` as a remote MCP server in ChatGPT.
+2. Choose **OAuth** with dynamic client registration. Fangorn registers the client automatically.
+3. Start the connection and sign in with email through Privy. Check that the callback goes to
+   `https://chatgpt.com/` and that the wallet is yours before choosing **Allow access**.
+4. Ask ChatGPT to call Fangorn's `whoami` and confirm the returned address.
+
+</TabItem>
 <TabItem value="claude-code" label="Claude Code">
 
 ```bash
@@ -30,16 +62,9 @@ claude mcp add --transport http fangorn https://fangorn.network/mcp \
 </TabItem>
 <TabItem value="claude" label="Claude">
 
-**Settings → Connectors → Add custom connector**: `https://fangorn.network/mcp`. Custom connectors can't send a token
-yet, so this is read only.
-
-</TabItem>
-<TabItem value="codex" label="Codex">
-
-```bash
-export FANGORN_TOKEN=fgn_g_...
-codex mcp add fangorn --url https://fangorn.network/mcp --bearer-token-env-var FANGORN_TOKEN
-```
+Add `https://fangorn.network/mcp` as a custom connector in Claude. Fangorn accepts the
+`/api/mcp/auth_callback` callback on `claude.ai` and `claude.com`. If Claude prompts you to connect,
+approve only if you want to grant **Everything**. For public searches, use a client that allows anonymous requests.
 
 </TabItem>
 <TabItem value="cursor" label="Cursor">
@@ -101,6 +126,42 @@ Any MCP client: a remote (streamable HTTP) server at `https://fangorn.network/mc
 </TabItem>
 </Tabs>
 
+## Manage an OAuth connection
+
+Each login creates a separate entry under [Account → Tokens](https://fangorn.network/#/account).
+The callback determines the label. Look for `Local CLI (OAuth)` for a loopback login such as Codex,
+or `ChatGPT`, `Claude`, `Cursor`, or `VS Code` followed by `(OAuth)` and a short identifier.
+You can have up to 20 named tokens and OAuth connections combined. If you reach that limit, revoke an unused entry before signing in again.
+Choose **Revoke** on that entry to disable access and refresh for that connection.
+Other clients and manual tokens keep working.
+
+Access tokens last up to one hour. The client can refresh them for up to 30 days from login.
+After that, sign in again. If public search works but `whoami` asks you to sign in,
+run `codex mcp login fangorn` or reconnect in ChatGPT.
+
+### OAuth client details
+
+The OAuth resource is `https://fangorn.network/mcp`. Use a [manual token](/reference/http#authentication)
+for HTTP API requests or direct access to a private view's MCP server.
+
+| Endpoint on `https://fangorn.network` | Purpose |
+|---|---|
+| `GET /.well-known/oauth-protected-resource/mcp` | Discover the resource and authorization server |
+| `GET /.well-known/oauth-authorization-server` | Discover endpoints, scopes, and PKCE support |
+| `POST /oauth/register` | Register a public client with an allowed callback |
+| `GET /oauth/authorize` | Start the browser flow with an authorization code and PKCE (`S256`) |
+| `POST /oauth/token` | Exchange the code and verifier or rotate a refresh token |
+
+Fangorn accepts the ChatGPT and Claude connector callbacks, `cursor://anysphere.cursor-mcp/oauth/callback`,
+`https://vscode.dev/redirect`, and HTTP loopback URLs with an explicit port and a path.
+Anonymous `GET /mcp` returns `405` because the server accepts MCP messages over POST.
+Use the discovery endpoints above to start OAuth.
+
+Use `token_endpoint_auth_method=none`, request `fangorn` and optionally `offline_access`, and send the
+resource URL during authorization and token exchange. Use the exact registered redirect URI.
+Refresh one request at a time and save both replacement tokens together. Reusing an old refresh
+token revokes the connection.
+
 ## Registry tools (no token)
 
 | Tool | Arguments | Returns |
@@ -112,6 +173,8 @@ Any MCP client: a remote (streamable HTTP) server at `https://fangorn.network/mc
 | `call` | `publisher`, `repo`, `tool`, `arguments?` | That tool's result, forwarded. https only, no caller credentials, one hop, 25 s, 60,000 characters. Not for paid or authenticated tools |
 
 ## Your data (token)
+
+OAuth covers all scopes in the tables below. For manual tokens, check the [preset scopes](/reference/http#scopes).
 
 | Tool | Scope | Arguments | Does |
 |---|---|---|---|

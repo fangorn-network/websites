@@ -10,41 +10,57 @@ import TabItem from '@theme/TabItem';
 Publish a few records, serve them as a view, and query it. About five minutes. Everything here runs on Base Sepolia,
 on the free tier, so it costs nothing.
 
-## 1. Get a token
+## 1. Connect to Fangorn
 
-1. Sign in at [fangorn.network](https://fangorn.network) with your email. Your account comes with a wallet; you never
-   handle its key.
-2. Open **Account**, choose **New token**, and pick **Everything** (read and add to your data, and make and change
-   views).
-3. Copy the token. It starts with `fgn_g_`. It's shown once.
+Public search and reading work without an account. See [Read data](/read) if that's all you need.
+
+Choose the setup for your client. If you already configured Codex with a bearer token, follow the
+[migration steps](/reference/mcp#add-it-to-your-agent) first. SDK users can skip to step 2.
+
+<Tabs>
+<TabItem value="codex" label="Codex">
+
+```bash
+codex mcp add fangorn --url https://fangorn.network/mcp
+```
+
+If setup doesn't start login, run `codex mcp login fangorn` and open the link it prints.
+
+</TabItem>
+<TabItem value="chatgpt" label="ChatGPT">
+
+Add a remote MCP server at `https://fangorn.network/mcp`. Choose **OAuth** with dynamic client registration
+and connect.
+
+</TabItem>
+<TabItem value="manual" label="HTTP and other clients">
+
+1. Sign in with email at [fangorn.network](https://fangorn.network).
+2. Under **Account → Tokens**, choose **New token** and select **Everything**.
+3. Copy the `fgn_g_` token when it appears. It's shown once. For the HTTP examples, set it in your shell.
 
 ```bash
 export FANGORN_TOKEN=fgn_g_...
 ```
 
-:::tip Only reading?
-You don't need a token to read. Fangorn's MCP server finds and reads every public repo without one: see
-[Read data](/read).
-:::
+For Claude Code, Cursor, and other clients, see [client setup](/reference/mcp#add-it-to-your-agent).
+
+</TabItem>
+</Tabs>
+
+For OAuth, sign in with email on Fangorn and review the wallet and callback before choosing **Allow access**.
+OAuth grants **Everything** for up to 30 days, including access to private data, publishing, deleting records,
+managing views, and spending wallet funds on purchases and paid services.
+Ask the agent to call `whoami` and check that the address matches your account.
 
 ## 2. Publish and serve
 
 <Tabs groupId="way">
 <TabItem value="agent" label="From your agent">
 
-Add Fangorn's MCP server with your token:
+Give the agent access to your survey CSVs, then ask for a public view.
 
-```bash
-claude mcp add --transport http fangorn https://fangorn.network/mcp \
-  --header "Authorization: Bearer $FANGORN_TOKEN"
-```
-
-Other clients (Codex, Cursor, VS Code, Gemini CLI, Windsurf, Cline, opencode) take the same URL and header; the
-[MCP reference](/reference/mcp#add-it-to-your-agent) has each one's snippet.
-
-Then ask:
-
-> Create a public view on Fangorn called "Kelp surveys" from the CSVs in ./surveys, one record per row.
+> Create a public view on Fangorn called "Kelp surveys" from the CSVs I shared, one record per row.
 
 The agent calls `whoami`, then `create_app` (following a new repo of yours), then `publish`. It answers with the
 view's MCP URL.

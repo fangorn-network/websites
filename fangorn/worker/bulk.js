@@ -1,6 +1,6 @@
 // A capability URL authorizes one upload to one repo. Only the parent grant's hash is stored.
 import { authorizePublisher, authorizeRepos, publish } from './gateway.js';
-import { forAudience, sha256, SITE_AUD } from './grants.js';
+import { forAudience, grantRef, SITE_AUD } from './grants.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const ROWS = 500; // westmarch MAX_RECORDS per commit
@@ -20,7 +20,7 @@ export async function prepareBulk(uploads, grants, site, token, args) {
   authorizePublisher(parent, site);
   authorizeRepos(parent, [repo], site);
   const id = crypto.randomUUID(), expires = Date.now() + 15 * 60 * 1000;
-  await uploadStub(uploads, id).prepare({ repo, app, pin, hash: await sha256(token), expires });
+  await uploadStub(uploads, id).prepare({ repo, app, pin, hash: await grantRef(token), expires });
   return { uploadUrl: site + '/api/publish-uploads/' + id, method: 'PUT', expires: new Date(expires).toISOString(),
     instructions: 'PUT the local JSON file as the raw request body. GET this URL to check progress. Keep the URL private.' };
 }

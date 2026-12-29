@@ -1,13 +1,15 @@
 # Fangorn
 
-> Fangorn turns data into an MCP server that agents can find, call, and pay for. Publishers put signed, typed records `{ id, type, payload }` into repos (records on IPFS, each repo's latest commit on chain: Base Sepolia today). A view follows repos, indexes them, and serves search, an MCP server and a JSON API, optionally priced per call in USDC over x402, paid to the owner's wallet. Fangorn's registry lists every repo and view. One MCP server, https://fangorn.network/mcp, finds and reads with no token, and publishes and manages views with a Fangorn token (Authorization: Bearer fgn_g_…, from https://fangorn.network/#/account).
+> Fangorn turns data into an MCP server that agents can find, call, and pay for. Publishers put signed, typed records `{ id, type, payload }` into repos (records on IPFS, each repo's latest commit on chain: Base Sepolia today). A view follows repos, indexes them, and serves search, an MCP server and a JSON API, optionally priced per call in USDC over x402, paid to the owner's wallet. Fangorn's registry lists every repo and view. One MCP server, https://fangorn.network/mcp, finds and reads with no token, and publishes and manages views with OAuth or a Fangorn token.
+
+Codex: `codex mcp add fangorn --url https://fangorn.network/mcp`, then `codex mcp login fangorn` if needed. ChatGPT: use OAuth with dynamic client registration at the same URL. The user approves Everything access in the browser. Verify the address with `whoami`. OAuth is for the unified MCP server only. For the HTTP API and private views, use a manual token from https://fangorn.network/#/account. Never ask users to paste credentials into chat.
 
 Install from a coding agent: `/plugin marketplace add fangorn-network/westmarch`, then `/plugin install fangorn-index@fangorn` to find, read and publish data, or `/plugin install fangorn-builder@fangorn` to build an app.
 
 ## Get started
 
 - [Overview](https://docs.fangorn.network/): what Fangorn is, the pieces, and status
-- [Quickstart](https://docs.fangorn.network/quickstart): a token, a view, a publish, a query
+- [Quickstart](https://docs.fangorn.network/quickstart): connect an agent or use HTTP, create a view, publish, query
 
 ## Guides
 
@@ -22,7 +24,7 @@ Install from a coding agent: `/plugin marketplace add fangorn-network/westmarch`
 ## Reference
 
 - [HTTP API](https://docs.fangorn.network/reference/http): fangorn.network /api: tokens and scopes, publish, apps, account, registry
-- [MCP server](https://docs.fangorn.network/reference/mcp): every tool on fangorn.network/mcp, and client setup
+- [MCP server](https://docs.fangorn.network/reference/mcp): Codex and ChatGPT OAuth, manual setup, revocation, and tools
 - [View API](https://docs.fangorn.network/reference/view-api): what every view serves: endpoints, MCP tools, config, checks, schemas, the pool
 - [SDK and CLI](https://docs.fangorn.network/reference/sdk): @fangorn-network/sdk and the fangorn CLI
 - [Networks and endpoints](https://docs.fangorn.network/reference/networks): contracts, gateways, network configs

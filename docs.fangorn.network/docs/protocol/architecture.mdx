@@ -58,13 +58,14 @@ flowchart TB
 
 ## Keys and who holds them
 
-| Key | Held by | Signs |
+| Key or credential | Held by | Purpose |
 |---|---|---|
 | Your wallet | Privy (embedded), with Fangorn's authorization key as a signer limited to Fangorn head updates | Head updates for your repos, via `/api/sign`, when a grant allows |
 | Your own key (SDK) | You | Anything you sign yourself |
 | A view's gas key | The pool, sealed under its master key | Relayed transactions (it pays gas, never signs your updates) |
 | Repo keys of private views | The pool, wrapped under its master key | Nothing; they decrypt ([Sealed data](/protocol/sealing)) |
-| Fangorn tokens, grants | Only their hashes, in KV | Nothing: they authorize |
+| Fangorn tokens and grants | Hashes in account Durable Objects for new named tokens, in KV for earlier tokens and other grants | Authorize access |
+| [MCP OAuth](/reference/mcp#manage-an-oauth-connection) | Durable Objects store the registration signing key, code hashes and encrypted copies of the underlying named token | Authorize access to the unified MCP server |
 
 A view never holds your wallet key. For each publish it builds the commit, gets your signature from fangorn.network
 (which checks the grant: which app, which repos, how many signatures today), and relays it.
@@ -103,7 +104,7 @@ route verifies the payment before running and settles after.
 
 | Level | Server | Tools | Auth |
 |---|---|---|---|
-| 0 | `fangorn.network/mcp` | the registry's, plus publish, private data, views | Fangorn token for its own tools |
+| 0 | `fangorn.network/mcp` | the registry's, plus publish, private data, views | OAuth or a Fangorn token for account tools |
 | 1 | the registry | `find`, `repo`, `read`, `tools`, `call` | none |
 | 2 | a view: `…/apps/<name>/mcp` | `search`, `gist`, `repos`, `get`, `publish`, and its own | grant for `publish`; x402 for priced tools; owner token if private |
 | 3 | any server a repo's card names | its own | its own |

@@ -23,7 +23,7 @@
 //                     any of their repos, through the apps that follow them), apps (make, change and remove apps, and
 //                     pay for them). A token from before scopes has none recorded: it's a full agent.
 //                     Named tokens: several per person, one per agent, each made with a name and revoked on its own
-//                       user:<user>:tokens → [{ id, name, preset, hash, created }]  (at most MAX_NAMED)
+//                       account Durable Object + legacy KV user:<user>:tokens (at most MAX_NAMED combined)
 //                     Audience (docs/SECURITY_AUDIT.md H1 in westmarch): `aud`, where the token is good. The presets' tokens
 //                     are for `site` (fangorn.network's own endpoints) and `pool:<their personal app>`. The site's routes take
 //                     a token only for `site`; /api/grant?aud=… answers only for a token whose aud has it. A token made before
@@ -124,28 +124,55 @@ export const scopesOf = (g) => (kindOf(g) === 'global' ? g.scopes ?? SCOPES : []
 /** Does this grant have `scope`? */
 export const allows = (g, scope) => scopesOf(g).includes(scope);
 
-export function grants(kv) {
+// New named grants live together per user. The opaque routing prefix also
+// travels with the hash on bulk tickets so no validation path depends on KV
+// propagation. Existing KV tokens keep their original list and expiry checks.
+export async function grantRef(token) {
+  const bucket = /^fgn_g_([a-f0-9]{64})_[a-f0-9]{48}$/.exec(token)?.[1];
+  return (bucket ? bucket + ':' : '') + await sha256(token);
+}
+
+export async function activeNamed(storage) {
+  return ((await storage.get('named')) ?? []).filter(g => !g.exp || g.exp > Date.now());
+}
+
+// Called inside the account object's concurrency guard. Old KV entries count
+// toward the limit but no new entries are appended to that legacy list.
+export async function addNamed(storage, kv, grant) {
+  const entries = await activeNamed(storage);
+  const legacy = await grants(kv).named(grant.user);
+  if (legacy.length + entries.length >= MAX_NAMED) return false;
+  await storage.put('named', [...entries, grant]);
+  return true;
+}
+
+export function grants(kv, accounts) {
+  const account = bucket => accounts.get(accounts.idFromName('named:' + bucket));
+  const full = () => Object.assign(new Error(`${MAX_NAMED} tokens at most: revoke one first`), { status: 409 });
   return {
     /**
      * A person's Fangorn token (global) with a preset's scopes, good for `aud` (a list; none: anywhere, as before audiences).
      * With `name`, one more named token (MAX_NAMED at most), revoked on its own with revokeNamed. Without, the preset's one
      * token: the previous one of that preset stops working.
      */
-    async issueGlobal({ address, wallet, user }, preset = 'agent', { aud, name } = {}) {
+    async issueGlobal({ address, wallet, user }, preset = 'agent', { aud, name, expires } = {}) {
       const scopes = PRESETS[preset];
       if (!scopes) throw Object.assign(new Error(`preset: one of ${Object.keys(PRESETS).join(', ')}`), { status: 400 });
       const audience = audOf(aud), label = name === undefined ? undefined : tokenName(name);
-      const token = 'fgn_g_' + hex(crypto.getRandomValues(new Uint8Array(24)));
-      const hash = await sha256(token), created = new Date().toISOString();
+      const bucket = accounts && label !== undefined ? await sha256(user) : null;
+      const token = 'fgn_g_' + (bucket ? bucket + '_' : '') + hex(crypto.getRandomValues(new Uint8Array(24)));
+      const hash = await grantRef(token), created = new Date().toISOString();
       const grant = { kind: 'global', address, wallet, user, preset, scopes, ...(audience && { aud: audience }), created };
       if (label !== undefined) {
-        // ponytail: read-modify-write of the list (KV), so two made in the same instant can drop one from it. That one then
-        // doesn't work (`of` checks the list), rather than living on unlisted and unrevokable. A DO if it ever matters.
-        const list = await this.named(user);
-        if (list.length >= MAX_NAMED) throw Object.assign(new Error(`${MAX_NAMED} tokens at most: revoke one first`), { status: 409 });
         const id = hex(crypto.getRandomValues(new Uint8Array(8)));
-        await kv.put(`grant:${hash}`, JSON.stringify({ ...grant, id, name: label }));
-        await kv.put(namedIndex(user), JSON.stringify([...list, { id, name: label, preset, hash, created }]));
+        if (bucket) {
+          if (!await account(bucket).addNamed({ ...grant, hash, id, name: label, exp: expires })) throw full();
+          return token;
+        }
+        const list = await this.named(user);
+        if (list.length >= MAX_NAMED) throw full();
+        await kv.put(`grant:${hash}`, JSON.stringify({ ...grant, id, name: label, exp: expires }), expires ? { expiration: Math.ceil(expires / 1000) } : {});
+        await kv.put(namedIndex(user), JSON.stringify([...list, { id, name: label, preset, hash, created, expires }]));
         return token;
       }
       const index = indexOf(user, preset), old = await kv.get(index);
@@ -154,10 +181,14 @@ export function grants(kv) {
       await kv.put(index, hash);
       return token;
     },
-    /** Their named tokens, as stored: [{ id, name, preset, hash, created }]. */
+    /** Their named tokens, as stored: [{ id, name, preset, hash, created, expires }]. */
     async named(user) {
+      const legacy = await this.legacyNamed(user);
+      return accounts ? [...legacy, ...await account(await sha256(user)).named()] : legacy;
+    },
+    async legacyNamed(user) {
       const raw = await kv.get(namedIndex(user));
-      try { return raw ? JSON.parse(raw) : []; } catch { return []; }
+      try { return raw ? JSON.parse(raw).filter(t => !t.expires || t.expires > Date.now()) : []; } catch { return []; }
     },
     /** What the account page lists: named tokens and any preset token, never a hash. → [{ id, name, preset, created, legacy? }] */
     async listGlobal(user) {
@@ -172,7 +203,8 @@ export function grants(kv) {
     /** Revokes one token by its listed id (a named token's, or `preset:<preset>`). */
     async revokeNamed(user, id) {
       if (typeof id === 'string' && id.startsWith('preset:')) return this.revokeGlobal(user, id.slice('preset:'.length));
-      const list = await this.named(user), hit = list.find((t) => t.id === id);
+      if (accounts && await account(await sha256(user)).removeNamed(id)) return;
+      const list = await this.legacyNamed(user), hit = list.find((t) => t.id === id);
       if (!hit) throw Object.assign(new Error('no such token'), { status: 404 });
       await kv.delete(`grant:${hit.hash}`);
       await kv.put(namedIndex(user), JSON.stringify(list.filter((t) => t.id !== id)));
@@ -184,7 +216,8 @@ export function grants(kv) {
         await this.revoke(user, indexOf(user, p).slice(`user:${user}:`.length));
       }
       if (!preset) {
-        for (const t of await this.named(user)) await kv.delete(`grant:${t.hash}`);
+        if (accounts) await account(await sha256(user)).clearNamed();
+        for (const t of await this.legacyNamed(user)) await kv.delete(`grant:${t.hash}`);
         await kv.delete(namedIndex(user));
       }
     },
@@ -230,14 +263,15 @@ export function grants(kv) {
     /** The grant a bearer token names, or null. */
     async of(token) {
       if (!token) return null;
-      return this.ofHash(await sha256(token));
+      return this.ofHash(await grantRef(token));
     },
     async ofHash(hash) {
+      if (accounts && /^[a-f0-9]{64}:[a-f0-9]{64}$/.test(hash)) return account(hash.slice(0, 64)).byHash(hash);
       const raw = await kv.get(`grant:${hash}`), g = raw && JSON.parse(raw);
       if (g?.exp && g.exp < Date.now()) return null;
       // A named token is good only while its owner's list has it: revoking it there is enough, and one that fell out of
       // the list fails closed.
-      if (g?.kind === 'global' && g.id && !(await this.named(g.user)).some((t) => t.id === g.id && t.hash === hash)) return null;
+      if (g?.kind === 'global' && g.id && !(await this.legacyNamed(g.user)).some((t) => t.id === g.id && t.hash === hash)) return null;
       return g || null;
     },
     /** Count `n` signatures today. ponytail: KV is eventually consistent, so the cap is approximate; a DO if it must be exact */

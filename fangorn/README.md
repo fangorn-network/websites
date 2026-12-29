@@ -18,6 +18,40 @@ pnpm build
 node src/fangorn.test.mjs   # network is Base, app token id ↔ app id, meter clamping
 ```
 
+## Sign in to MCP with Codex or ChatGPT
+
+```sh
+codex mcp add fangorn --url https://fangorn.network/mcp
+codex mcp login fangorn
+```
+
+If adding the server opens the login flow, finish it there and skip the second command.
+For an existing Codex entry, remove its bearer-token setting first. In ChatGPT, add
+the same URL as a remote MCP server with OAuth and dynamic client registration.
+Check the callback in the browser, sign in with Privy, and approve access.
+Call `whoami` to check the connected wallet.
+
+Approval gives the client the **Everything** preset, including private data,
+publishing, managing views and paid actions. Each connection has its own named
+entry under account tokens. Revoke it there to disable access and refresh.
+Access tokens last up to one hour. Refresh rotates the credentials, with a
+30-day limit from login. Reusing a rotated refresh token revokes the connection.
+Existing manual bearer tokens and public registry
+calls still work.
+
+Deploy both the site and Worker with the `OAUTH` Durable Object binding and
+v3 migration in `wrangler.jsonc`. The Worker uses existing Privy configuration.
+The Worker accepts specific callbacks for ChatGPT, Claude, Cursor, VS Code and
+loopback HTTP listeners (see `oauthClients.js`). For staging, use
+`codex mcp login fangorn-sepolia` with `https://sepolia.fangorn.network/mcp`.
+
+New public client IDs carry signed registration metadata. The Worker stores one
+signing key in a Durable Object and limits registrations with `OAUTH_REGISTRATIONS`.
+New named grants share an account Durable Object for immediate validation and
+revocation across regions. Existing KV tokens continue to work and count toward
+the same 20-token limit. Consent checks capacity before requesting a signer.
+Local development uses `pnpm run local`, `http://localhost:8787/mcp` and Vite on port 5173.
+
 ## Publish a dataset through the hosted MCP
 
 Call the hosted `publish` tool with `{"repo":"my-repo","file_bulk":{"format":"json-array"}}`.
