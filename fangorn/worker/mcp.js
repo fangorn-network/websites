@@ -14,6 +14,7 @@
 // Those need the person's Fangorn token as the bearer (add the server with `Authorization: Bearer fgn_g_…`); the
 // registry's tools need nothing. Everything that isn't ours passes through to the registry unchanged.
 
+import { codexName } from '../oauthClients.js';
 import { APP_TOOLS, APP_TOOL_NAMES } from './agentApps.js';
 
 const RECORD = { type: 'object', required: ['id', 'type'], properties: {
@@ -96,7 +97,7 @@ export const TOOLS = [
   return { ...tool, securitySchemes, _meta: { ...tool._meta, securitySchemes } };
 });
 const OURS = new Set(TOOLS.map((t) => t.name));
-const needsToken = (site = 'https://fangorn.network') => `Sign in with OAuth (codex mcp login fangorn), or use a Fangorn token: make one at ${site}/#/account, and add this server with the header Authorization: Bearer <token>.`;
+const needsToken = (site = 'https://fangorn.network') => `Sign in with OAuth (codex mcp login ${codexName(site)}), or use a Fangorn token: make one at ${site}/#/account, and add this server with the header Authorization: Bearer <token>.`;
 const INSTRUCTIONS = ' With the person\'s Fangorn token as this server\'s bearer: `my_search` and `my_get` read their private data (`me`, and private repos made with `create_repo`), `publish` adds to it (or to their other repos) and `delete` and `delete_repo` take records out, `whoami` and `usage` show their account, `buy` purchases a file with explicit approval and a price cap, and `create_app`, `update_app` and `remove_app` run their apps.';
 
 const text = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] });

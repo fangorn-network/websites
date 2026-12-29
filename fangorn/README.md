@@ -41,7 +41,15 @@ calls still work.
 
 Deploy both the site and Worker with the `OAUTH` Durable Object binding and
 v3 migration in `wrangler.jsonc`. The Worker uses existing Privy configuration.
-Only ChatGPT callbacks and loopback CLI callbacks on `/callback` are accepted.
+The Worker accepts specific callbacks for ChatGPT, Claude, Cursor, VS Code and
+loopback HTTP listeners (see `oauthClients.js`). For staging, use
+`codex mcp login fangorn-sepolia` with `https://sepolia.fangorn.network/mcp`.
+
+New public client IDs carry signed registration metadata. The Worker stores one
+signing key in a Durable Object and limits registrations with `OAUTH_REGISTRATIONS`.
+New named grants share an account Durable Object for immediate validation and
+revocation across regions. Existing KV tokens continue to work and count toward
+the same 20-token limit. Consent checks capacity before requesting a signer.
 Local development uses `pnpm run local`, `http://localhost:8787/mcp` and Vite on port 5173.
 
 ## Publish a dataset through the hosted MCP
