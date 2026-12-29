@@ -91,9 +91,12 @@ export const TOOLS = [
     } },
   },
   ...APP_TOOLS,
-];
+].map(tool => {
+  const securitySchemes = [{ type: 'oauth2', scopes: ['fangorn'] }];
+  return { ...tool, securitySchemes, _meta: { ...tool._meta, securitySchemes } };
+});
 const OURS = new Set(TOOLS.map((t) => t.name));
-const needsToken = (site = 'https://fangorn.network') => `This needs your Fangorn token: make one at ${site}/#/account, and add this server with the header Authorization: Bearer <token>.`;
+const needsToken = (site = 'https://fangorn.network') => `Sign in with OAuth (codex mcp login fangorn), or use a Fangorn token: make one at ${site}/#/account, and add this server with the header Authorization: Bearer <token>.`;
 const INSTRUCTIONS = ' With the person\'s Fangorn token as this server\'s bearer: `my_search` and `my_get` read their private data (`me`, and private repos made with `create_repo`), `publish` adds to it (or to their other repos) and `delete` and `delete_repo` take records out, `whoami` and `usage` show their account, `buy` purchases a file with explicit approval and a price cap, and `create_app`, `update_app` and `remove_app` run their apps.';
 
 const text = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] });
@@ -122,14 +125,24 @@ export async function mcp(req, ctx) {
   if (msg.method === 'tools/list' || msg.method === 'initialize') {
     const res = await ctx.registry(req), body = await res.json().catch(() => null);
     if (!res.ok || !body?.result) return ctx.json(body ?? { jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32603, message: `registry answered ${res.status}` } }, res.status);
-    if (msg.method === 'tools/list') body.result.tools = [...(body.result.tools ?? []).filter((t) => !OURS.has(t.name)), ...TOOLS];
+    if (msg.method === 'tools/list') {
+      const registry = (body.result.tools ?? []).filter(t => !OURS.has(t.name)).map(t =>
+        t.securitySchemes || t._meta?.securitySchemes ? t : { ...t, securitySchemes: [{ type: 'noauth' }] });
+      body.result.tools = [...registry, ...TOOLS];
+    }
     else body.result.instructions = `${body.result.instructions ?? ''}${INSTRUCTIONS}`;
     return ctx.json(body);
   }
   if (msg.method !== 'tools/call' || !OURS.has(msg.params?.name)) return ctx.registry(req);
 
-  const token = bearer(req), args = msg.params.arguments ?? {};
-  if (!token) return reply(error(needsToken(ctx.site)));
+  const token = ctx.grant ?? bearer(req), args = msg.params.arguments ?? {};
+  if (!token) {
+    const result = error(needsToken(ctx.site));
+    if (ctx.challenge) result._meta = { 'mcp/www_authenticate': [ctx.challenge] };
+    const res = reply(result);
+    if (ctx.challenge) res.headers.set('www-authenticate', ctx.challenge);
+    return res;
+  }
   try {
     if (msg.params.name === 'publish' && args.file_bulk !== undefined) return reply(text(await ctx.prepareBulk(token, args)));
     if (msg.params.name === 'whoami') {

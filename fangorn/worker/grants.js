@@ -23,7 +23,7 @@
 //                     any of their repos, through the apps that follow them), apps (make, change and remove apps, and
 //                     pay for them). A token from before scopes has none recorded: it's a full agent.
 //                     Named tokens: several per person, one per agent, each made with a name and revoked on its own
-//                       user:<user>:tokens → [{ id, name, preset, hash, created }]  (at most MAX_NAMED)
+//                       user:<user>:tokens → [{ id, name, preset, hash, created, expires }]  (at most MAX_NAMED)
 //                     Audience (docs/SECURITY_AUDIT.md H1 in westmarch): `aud`, where the token is good. The presets' tokens
 //                     are for `site` (fangorn.network's own endpoints) and `pool:<their personal app>`. The site's routes take
 //                     a token only for `site`; /api/grant?aud=… answers only for a token whose aud has it. A token made before
@@ -131,7 +131,7 @@ export function grants(kv) {
      * With `name`, one more named token (MAX_NAMED at most), revoked on its own with revokeNamed. Without, the preset's one
      * token: the previous one of that preset stops working.
      */
-    async issueGlobal({ address, wallet, user }, preset = 'agent', { aud, name } = {}) {
+    async issueGlobal({ address, wallet, user }, preset = 'agent', { aud, name, expires } = {}) {
       const scopes = PRESETS[preset];
       if (!scopes) throw Object.assign(new Error(`preset: one of ${Object.keys(PRESETS).join(', ')}`), { status: 400 });
       const audience = audOf(aud), label = name === undefined ? undefined : tokenName(name);
@@ -144,8 +144,8 @@ export function grants(kv) {
         const list = await this.named(user);
         if (list.length >= MAX_NAMED) throw Object.assign(new Error(`${MAX_NAMED} tokens at most: revoke one first`), { status: 409 });
         const id = hex(crypto.getRandomValues(new Uint8Array(8)));
-        await kv.put(`grant:${hash}`, JSON.stringify({ ...grant, id, name: label }));
-        await kv.put(namedIndex(user), JSON.stringify([...list, { id, name: label, preset, hash, created }]));
+        await kv.put(`grant:${hash}`, JSON.stringify({ ...grant, id, name: label, exp: expires }), expires ? { expiration: Math.ceil(expires / 1000) } : {});
+        await kv.put(namedIndex(user), JSON.stringify([...list, { id, name: label, preset, hash, created, expires }]));
         return token;
       }
       const index = indexOf(user, preset), old = await kv.get(index);
@@ -154,10 +154,10 @@ export function grants(kv) {
       await kv.put(index, hash);
       return token;
     },
-    /** Their named tokens, as stored: [{ id, name, preset, hash, created }]. */
+    /** Their named tokens, as stored: [{ id, name, preset, hash, created, expires }]. */
     async named(user) {
       const raw = await kv.get(namedIndex(user));
-      try { return raw ? JSON.parse(raw) : []; } catch { return []; }
+      try { return raw ? JSON.parse(raw).filter(t => !t.expires || t.expires > Date.now()) : []; } catch { return []; }
     },
     /** What the account page lists: named tokens and any preset token, never a hash. → [{ id, name, preset, created, legacy? }] */
     async listGlobal(user) {

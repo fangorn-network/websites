@@ -30,7 +30,7 @@ const proxyOf = (api) => ({
     changeOrigin: true,
     rewrite: (path) => path.replace(/^\/api\/repos/, '/repos'),
   },
-  ...(api && Object.fromEntries(['/api', '/mcp', '/publish', '/apps/'].map((p) => [p, { target: api, changeOrigin: true }]))),
+  ...(api && Object.fromEntries(['/api', '/oauth/', '/.well-known/oauth-', '/mcp', '/publish', '/apps/'].map((p) => [p, { target: api, changeOrigin: true }]))),
 })
 
 // https://vite.dev/config/

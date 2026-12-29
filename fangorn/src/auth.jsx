@@ -30,7 +30,7 @@ export function PrivyAuthBridge({ children }) {
   const { login } = useLogin({
     onComplete: ({ wasAlreadyAuthenticated }) => {
       // Keep the requested account page, public repository, or app connection after sign-in.
-      if (!wasAlreadyAuthenticated && !['#/account', '#/data/', '#/connect'].some((p) => location.hash.startsWith(p))) location.hash = '#/account';
+      if (!wasAlreadyAuthenticated && !['#/account', '#/data/', '#/connect', '#/oauth'].some((p) => location.hash.startsWith(p))) location.hash = '#/account';
     },
   });
   const { depositFunds } = useDepositFunds();
