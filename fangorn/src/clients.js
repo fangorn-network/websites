@@ -1,5 +1,4 @@
-// The agents Fangorn's MCP server is set up in, one way each: the landing page shows these without a token (public
-// search), the New token dialog (src/Agents.jsx) with one. Add a harness here and both pick it up.
+// Landing page setup and manual bearer instructions for the New token dialog.
 import { codexName } from '../oauthClients';
 import { DEFAULT_NET } from './fangorn';
 
@@ -18,14 +17,18 @@ const pretty = (v) => JSON.stringify(v, null, 2);
 
 /**
  * [{ key, name, mark?, how, block(url, token?) → text to copy, token? }]. `how`: where the block goes, one line.
+ * `oauth`: sign-in instructions and optional terminal command for publishing.
  * `token: false`: no way to give it a bearer, so the token dialog leaves it out.
  */
 export const CLIENTS = [
   { key: 'claude-code', name: 'Claude Code', mark: 'claude', how: 'Run this in your terminal.',
+    oauth: { how: 'Then sign in from your terminal or use /mcp in Claude Code.', command: `claude mcp login ${NAME}` },
     block: (url, t) => `claude mcp add --transport http ${NAME} ${url}${t ? ` \\\n  --header "Authorization: Bearer ${t}"` : ''}` },
-  { key: 'claude', name: 'Claude', mark: 'claude', token: false, how: 'In Claude, add this address as a custom connector. Review any sign-in request before granting account access.',
+  { key: 'claude', name: 'Claude', mark: 'claude', token: false, how: 'In Claude, add this address as a custom connector. If prompted, signing in grants full account access.',
+    oauth: { how: 'In Claude, add this URL as a custom connector in Settings → Connectors, then choose Connect.' },
     block: (url) => url },
   { key: 'codex', name: 'Codex', how: 'Run this in your terminal.',
+    oauth: { how: 'If sign-in doesn’t start, run this and open the link it prints.', command: `codex mcp login ${NAME}` },
     block: (url, t) => (t ? `export FANGORN_TOKEN=${t}\ncodex mcp add ${NAME} --url ${url} --bearer-token-env-var FANGORN_TOKEN` : `codex mcp add ${NAME} --url ${url}`) },
   { key: 'cursor', name: 'Cursor', mark: 'cursor', how: 'Add this to ~/.cursor/mcp.json.',
     block: (url, t) => pretty({ mcpServers: { [NAME]: { url, ...(t && { headers: auth(t) }) } } }) },
