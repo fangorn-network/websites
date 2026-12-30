@@ -17,8 +17,7 @@ const VIEW_URL = `${DEPLOYED.replace(/^https:\/\//, '')}/apps/<name>${NET_SUFFIX
 const EXAMPLE_MCP = `${DEPLOYED}/apps/kelp-surveys${NET_SUFFIX}/mcp`;
 
 // The three ways in. Each is the real thing: the command, the prompt, the script (worker/mcp.js: whoami, create_app, publish).
-// Agents that can send a token (clients.jsx: `token: false` can't).
-const WITH_TOKEN = CLIENTS.filter((c) => c.token !== false);
+const PUBLISH_CLIENTS = CLIENTS.filter((c) => c.oauth || c.token !== false);
 // Reading needs no token: the site's MCP searches the registry and calls public views unauthenticated (worker/mcp.js).
 const READ_PROMPT = 'Find a view on Fangorn about MCP servers and show me what’s in it.';
 const PROMPT = 'Create a public view on Fangorn called "Kelp surveys" from the CSVs in ./surveys, one record per row. Price it at $0.01 a call.';
@@ -87,7 +86,7 @@ const QUESTIONS = [
 function Command({ children, label }) {
   return (
     <div className={styles.command}>
-      <CopyButton text={children} label={label} className={styles.copy} />
+      <CopyButton key={children} text={children} label={label} className={styles.copy} />
       <pre><code>{children}</code></pre>
     </div>
   );
@@ -195,9 +194,10 @@ function AgentSetup() {
 function Start({ authenticated }) {
   const [key, setKey] = useState(WAYS[0].key);
   const [read, setRead] = useState(false);
-  const [agent, setAgent] = useState(WITH_TOKEN[0].key);
-  const clients = read ? CLIENTS : WITH_TOKEN;
+  const [agent, setAgent] = useState('codex');
+  const clients = read ? CLIENTS : PUBLISH_CLIENTS;
   const client = clients.find((c) => c.key === agent) ?? clients[0];
+  const oauth = !read && client.oauth;
   const token = <a className={styles.link} href="#/account">Create a token</a>;
   return (
     <div className={styles.start}>
@@ -220,13 +220,24 @@ function Start({ authenticated }) {
                 <select value={client.key} onChange={(e) => setAgent(e.target.value)} aria-label="Your agent">
                   {clients.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
                 </select>
-                <span className={styles.pickNote}>{read ? 'No token needed.' : token}</span>
+                <span className={styles.pickNote}>{read ? 'No token needed.' : oauth ? 'Sign in with OAuth' : token}</span>
               </label>
               {read && client.how && <p className={styles.pickHow}>{client.how}</p>}
-              <Command label="Copy">{read ? client.block(SITE_MCP) : client.block(SITE_MCP, '<your token>')}</Command>
+              <Command label="Copy">{client.block(SITE_MCP, read || oauth ? undefined : '<your token>')}</Command>
+              {oauth && (
+                <>
+                  <p className={styles.pickHow}>{oauth.how}</p>
+                  {oauth.command && <Command label="Copy">{oauth.command}</Command>}
+                  <p className={styles.pickHow}>
+                    <span>Sign in with email. Check the callback address and wallet before choosing <strong>Allow access</strong>.
+                    This grants {client.name} <strong>Everything</strong>, including private data, record deletion and spending wallet funds.
+                    {client.key === 'codex' && <a className={styles.link} href="https://docs.fangorn.network/reference/mcp#add-it-to-your-agent"> Switching from a token?</a>}</span>
+                  </p>
+                </>
+              )}
             </li>
             <li>
-              <p>Ask.</p>
+              <p>{oauth ? `Ask ${client.name} to call whoami. Check that the wallet address is yours, then try this.` : 'Ask.'}</p>
               <Command label="Copy">{read ? READ_PROMPT : PROMPT}</Command>
             </li>
             <li>
@@ -321,7 +332,7 @@ export function How() {
         <h2 className={styles.h3}>Fangorn is an MCP too</h2>
         <p className={styles.sectionSub}>
           <code>{SITE_MCP}</code>. Unauthenticated, it searches the registry and calls any public view.
-          With <a className={styles.link} href="#/account">a token</a>, it publishes and runs your views.
+          Connect with OAuth or <a className={styles.link} href="#/account">a token</a> to publish and run your views.
         </p>
         <AgentSetup />
       </section>
