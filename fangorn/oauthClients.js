@@ -6,6 +6,7 @@ const callbacks = new Map([
   ['https://vscode.dev/redirect', 'VS Code'],
   ['cursor://anysphere.cursor-mcp/oauth/callback', 'Cursor'],
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'ChatGPT'],
+  ['https://apps-credentials.monday.com/authorize/oauth2/redirect-uri', 'Monday.com']
 ]);
 
 export function callbackClient(uri) {

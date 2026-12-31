@@ -65,8 +65,13 @@ export async function oauth(req, env, wallet) {
     }
     const body = await req.json().catch(() => null);
     const uris = body?.redirect_uris;
-    if (!Array.isArray(uris) || !uris.length || uris.length > 8 || !uris.every(callbackClient)) return error('invalid_redirect_uri');
-    if (body.token_endpoint_auth_method && body.token_endpoint_auth_method !== 'none') return error('invalid_client_metadata');
+    // Callbacks are public metadata. Log refusals so a new client can be identified.
+    const refuse = reason => {
+      console.warn('oauth registration refused', JSON.stringify({ reason, redirect_uris: uris, auth: body?.token_endpoint_auth_method }).slice(0, 2000));
+      return error(reason);
+    };
+    if (!Array.isArray(uris) || !uris.length || uris.length > 8 || !uris.every(callbackClient)) return refuse('invalid_redirect_uri');
+    if (body.token_endpoint_auth_method && body.token_endpoint_auth_method !== 'none') return refuse('invalid_client_metadata');
     const client_id = await register(env, origin, uris);
     return reply({ client_id, redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: types, response_types: ['code'] }, 201);
   }
