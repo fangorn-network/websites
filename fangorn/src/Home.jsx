@@ -4,7 +4,7 @@ import { CopyButton } from './CopyButton';
 import { Cmd } from './Cmd';
 import styles from './Home.module.css';
 import { useAuth } from './authContext';
-import { DEFAULT_NET, isNet, useBalances } from './fangorn';
+import { DEFAULT_NET, USDC_ADDRESS, fundingOptions, isNet, useBalances } from './fangorn';
 import { formatUnits } from 'viem';
 import { truncate, explorer, txExplorer, formatBytes } from './format';
 import { limitFrom, useApi, useLimit, useRates } from './appsApi';
@@ -103,8 +103,9 @@ function PayAsYouGo({ me, onChanged }) {
 
 function Settings({ open, onClose, wallet, me, onChanged }) {
   const { exportKey } = useAuth();
-  const { balances, refresh } = useBalances();
+  const { balances, loading, refresh } = useBalances();
   const usdc = balances?.usdc != null ? Number(formatUnits(balances.usdc, 6)) : null;
+  const options = fundingOptions(DEFAULT_NET, USDC_ADDRESS, balances);
   const t = me?.tier;
   return (
     <Modal open={open} onClose={onClose} title="Settings" side>
@@ -128,6 +129,19 @@ function Settings({ open, onClose, wallet, me, onChanged }) {
           {usdc != null && <span className={styles.controlNote}>{usdc.toFixed(2)} USDC</span>}
           <AddFunds onFunded={refresh} />
         </div>
+        {DEFAULT_NET === 'base' && !loading && !balances && (
+          <button type="button" className={styles.ghostBtnSm} onClick={refresh}>Recheck wallet balance</button>
+        )}
+        {options.length > 0 && (
+          <details className={styles.controlNote}>
+            <summary>Already have crypto?</summary>
+            <p>Review a quote on Bitpont, a third party that may charge fees. Use the Base wallet above as the destination and check the minimum USDC received.</p>
+            {options.map(({ label, href }) => (
+              <p key={href}><a className={styles.resLink} href={href} target="_blank" rel="noopener noreferrer">{label} ↗</a></p>
+            ))}
+            <button type="button" className={styles.ghostBtnSm} onClick={refresh}>Recheck wallet balance</button>
+          </details>
+        )}
         <a className={styles.resLink} href={explorer(wallet, DEFAULT_NET)} target="_blank" rel="noreferrer">View on Basescan ↗</a>
       </Field>
       <Field label="Command line">
