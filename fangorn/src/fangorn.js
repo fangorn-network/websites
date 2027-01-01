@@ -35,6 +35,18 @@ export const CHAIN = NETWORK.chain;
 const USDC = { baseSepolia: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', base: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' };
 export const USDC_ADDRESS = env.VITE_USDC_ADDRESS || USDC[DEFAULT_NET];
 
+// These markets deliver Circle USDC on Base only. A test deployment can override
+// the token even when it uses the mainnet chain.
+export function fundingOptions(net, token, balances) {
+  if (net !== 'base' || token?.toLowerCase() !== USDC.base.toLowerCase() || balances?.usdc !== 0n) return [];
+  const options = [];
+  if (balances.eth > 0n) {
+    options.push({ label: 'Swap ETH on Base', href: 'https://www.bitpont.com/swap/base/eth/usdc/#swap-workspace' });
+  }
+  options.push({ label: 'Bridge USDC from Solana', href: 'https://www.bitpont.com/bridge/solana/usdc/base/usdc/#bridgeTicket' });
+  return options;
+}
+
 // Reads go through a client per network on the SDK's chain/RPC, so they hit the right
 // network regardless of the wallet's current one. Multicall batching folds the
 // reads issued in one tick (five per app, every app at once) into a single eth_call:

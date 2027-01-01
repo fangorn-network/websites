@@ -6,7 +6,21 @@
 //  4. the storage meter maths.
 import assert from 'node:assert';
 
-const { NETWORK, CHAIN } = await import('./fangorn.js');
+const { NETWORK, CHAIN, fundingOptions } = await import('./fangorn.js');
+{
+  const token = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+  const empty = { eth: 0n, usdc: 0n };
+  assert.deepEqual(fundingOptions('baseSepolia', token, empty), []);
+  assert.deepEqual(fundingOptions('base', '0x0000000000000000000000000000000000000001', empty), []);
+  assert.deepEqual(fundingOptions('base', token, null), []);
+  assert.deepEqual(fundingOptions('base', token, { eth: 1n }), []);
+  assert.deepEqual(fundingOptions('base', token, { eth: 1n, usdc: 1n }), [], 'a positive balance may round to 0.00');
+  const bridge = 'https://www.bitpont.com/bridge/solana/usdc/base/usdc/#bridgeTicket';
+  assert.deepEqual(fundingOptions('base', token, empty).map(o => o.href), [bridge]);
+  assert.deepEqual(fundingOptions('base', token, { eth: 1n, usdc: 0n }).map(o => o.href), [
+    'https://www.bitpont.com/swap/base/eth/usdc/#swap-workspace', bridge,
+  ]);
+}
 assert.equal(CHAIN.id, 84532, 'Base Sepolia');
 assert.match(NETWORK.dataRegistryContractAddress, /^0x[0-9a-fA-F]{40}$/);
 
