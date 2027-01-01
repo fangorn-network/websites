@@ -103,7 +103,7 @@ function PayAsYouGo({ me, onChanged }) {
 
 function Settings({ open, onClose, wallet, me, onChanged }) {
   const { exportKey } = useAuth();
-  const { balances, refresh } = useBalances();
+  const { balances, loading, refresh } = useBalances();
   const usdc = balances?.usdc != null ? Number(formatUnits(balances.usdc, 6)) : null;
   const options = fundingOptions(DEFAULT_NET, USDC_ADDRESS, balances);
   const t = me?.tier;
@@ -129,6 +129,9 @@ function Settings({ open, onClose, wallet, me, onChanged }) {
           {usdc != null && <span className={styles.controlNote}>{usdc.toFixed(2)} USDC</span>}
           <AddFunds onFunded={refresh} />
         </div>
+        {DEFAULT_NET === 'base' && !loading && !balances && (
+          <button type="button" className={styles.ghostBtnSm} onClick={refresh}>Recheck wallet balance</button>
+        )}
         {options.length > 0 && (
           <details className={styles.controlNote}>
             <summary>Already have crypto?</summary>

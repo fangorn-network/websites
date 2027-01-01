@@ -100,7 +100,11 @@ export function useBalances(net = DEFAULT_NET) {
   const [balances, setBalances] = useState(null);
   const [loading, setLoading] = useState(Boolean(address));
   const [tick, setTick] = useState(0);
-  const refresh = useCallback(() => setTick((n) => n + 1), []);
+  const refresh = useCallback(() => {
+    setBalances(null);
+    setLoading(Boolean(address));
+    setTick((n) => n + 1);
+  }, [address]);
 
   useEffect(() => {
     if (!address) return;
